@@ -8,9 +8,22 @@ from starlette.requests import Request
 from app.accounts import count_patient_accounts
 from app.deps import CurrentUser, get_admin_user, get_current_user
 from app.main import app
-from app.routers.admin import admin_login
+from app.routers.admin import (
+    admin_login,
+    create_doctor,
+    delete_doctor,
+    update_appointment_message,
+)
+from app.routers.appointments import _slot_taken, create_appointment
 from app.routers.patients import create_certificate_request
-from app.schemas import AdminLoginRequest, CertificateRequestCreate
+from app.schemas import (
+    AdminAppointmentStatusUpdate,
+    AdminAppointmentMessageUpdate,
+    AdminDoctorCreate,
+    AdminLoginRequest,
+    AppointmentCreate,
+    CertificateRequestCreate,
+)
 from app.security import hash_password
 
 
@@ -124,6 +137,158 @@ class AdminAccessTests(unittest.TestCase):
                 )
 
         self.assertEqual(raised.exception.status_code, 401)
+
+    def test_admin_can_add_doctor_to_existing_department(self) -> None:
+        department_snapshot = Mock()
+        department_snapshot.id = "dept_general"
+        department_snapshot.exists = True
+        department_snapshot.to_dict.return_value = {"name": "General Medicine"}
+        department_collection = Mock()
+        department_collection.limit.return_value.stream.return_value = [department_snapshot]
+        doctor_reference = Mock(id="doctor-123")
+        doctor_collection = Mock()
+        doctor_collection.document.return_value = doctor_reference
+        batch = Mock()
+        client = Mock()
+        client.collection.side_effect = lambda name: {
+            "departments": department_collection,
+            "doctors": doctor_collection,
+        }[name]
+        client.batch.return_value = batch
+
+        with patch("app.routers.admin.db", return_value=client):
+            result = create_doctor(
+                AdminDoctorCreate(name="Dr. Test Doctor", department="general medicine"),
+                CurrentUser(id="admin-id", role="administrator"),
+            )
+
+        self.assertEqual(result.id, "doctor-123")
+        self.assertEqual(result.department_id, "dept_general")
+        self.assertEqual(result.department, "General Medicine")
+        self.assertEqual(
+            batch.set.call_args.args[1]["department_id"],
+            "dept_general",
+        )
+        batch.commit.assert_called_once()
+
+    def test_admin_adds_department_when_adding_doctor(self) -> None:
+        department_collection = Mock()
+        department_collection.limit.return_value.stream.return_value = []
+        department_reference = Mock()
+        department_reference.get.return_value.exists = False
+        department_collection.document.return_value = department_reference
+        doctor_reference = Mock(id="doctor-456")
+        doctor_collection = Mock()
+        doctor_collection.document.return_value = doctor_reference
+        batch = Mock()
+        client = Mock()
+        client.collection.side_effect = lambda name: {
+            "departments": department_collection,
+            "doctors": doctor_collection,
+        }[name]
+        client.batch.return_value = batch
+
+        with patch("app.routers.admin.db", return_value=client):
+            result = create_doctor(
+                AdminDoctorCreate(name="Dr. New Doctor", department="Family Medicine"),
+                CurrentUser(id="admin-id", role="administrator"),
+            )
+
+        self.assertEqual(result.department, "Family Medicine")
+        self.assertTrue(result.department_id.startswith("custom-"))
+        self.assertEqual(batch.set.call_count, 2)
+        batch.commit.assert_called_once()
+
+    def test_booking_starts_pending_without_queue_ticket(self) -> None:
+        doctor_snapshot = Mock()
+        doctor_snapshot.exists = True
+        doctor_snapshot.to_dict.return_value = {
+            "name": "Dr. Test Doctor",
+            "department": "General Medicine",
+            "department_id": "dept_general",
+        }
+        client = Mock()
+        client.collection.return_value.document.return_value.get.return_value = doctor_snapshot
+        payload = AppointmentCreate(
+            doctor_id="doctor-123",
+            date="2030-01-01",
+            time="10:00",
+        )
+
+        with (
+            patch("app.routers.appointments.db", return_value=client),
+            patch("app.routers.appointments._book_txn", side_effect=lambda _, record: ("appointment-123", record)) as book,
+            patch("app.routers.appointments._validate_slot"),
+        ):
+            result = create_appointment(
+                payload,
+                CurrentUser(id="patient-123", role="patient"),
+            )
+
+        saved = book.call_args.args[1]
+        self.assertEqual(saved["status"], "pending")
+        self.assertIsNone(saved["queue_number"])
+        self.assertEqual(result.status, "pending")
+
+    def test_pending_booking_reserves_its_doctor_slot(self) -> None:
+        appointment = Mock()
+        appointment.id = "appointment-123"
+        appointment.to_dict.return_value = {
+            "status": "pending",
+            "time": "10:00",
+        }
+        query = Mock()
+        query.stream.return_value = [appointment]
+        with patch("app.routers.appointments.query_equals", return_value=query):
+            self.assertTrue(
+                _slot_taken(
+                    Mock(),
+                    doctor_id="doctor-123",
+                    date_key="2030-01-01",
+                    slot="10:00",
+                )
+            )
+
+    def test_admin_can_remove_doctor_from_booking_directory(self) -> None:
+        reference = Mock()
+        reference.get.return_value.exists = True
+        client = Mock()
+        client.collection.return_value.document.return_value = reference
+
+        with patch("app.routers.admin.db", return_value=client):
+            result = delete_doctor(
+                "doctor-123",
+                CurrentUser(id="admin-id", role="administrator"),
+            )
+
+        reference.delete.assert_called_once()
+        self.assertEqual(result, {"deleted": True})
+
+    def test_admin_can_confirm_booking_status(self) -> None:
+        self.assertEqual(
+            AdminAppointmentStatusUpdate(status="confirmed").status,
+            "confirmed",
+        )
+
+    def test_admin_can_save_message_for_appointment(self) -> None:
+        reference = Mock()
+        reference.get.return_value.exists = True
+        client = Mock()
+        client.collection.return_value.document.return_value = reference
+
+        with patch("app.routers.admin.db", return_value=client):
+            result = update_appointment_message(
+                "appointment-123",
+                AdminAppointmentMessageUpdate(message="Please bring your ID."),
+                CurrentUser(id="admin-id", role="administrator"),
+            )
+
+        saved = reference.update.call_args.args[0]
+        self.assertEqual(saved["admin_message"], "Please bring your ID.")
+        self.assertIn("admin_message_at", saved)
+        self.assertEqual(result.id, "appointment-123")
+        self.assertEqual(result.message, "Please bring your ID.")
+        self.assertTrue(result.sent_at)
 
     def test_admin_and_patient_api_dependencies_are_separate(self) -> None:
         patient = CurrentUser(id="patient-id", role="patient")

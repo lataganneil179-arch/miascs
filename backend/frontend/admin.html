@@ -40,6 +40,7 @@
         <nav class="side-nav" aria-label="Staff navigation">
           <button class="nav-item active" type="button" data-nav="dashboard"><span aria-hidden="true">▦</span>Dashboard</button>
           <button class="nav-item" type="button" data-nav="appointments"><span aria-hidden="true">▣</span>Appointments</button>
+          <button class="nav-item" type="button" data-nav="doctors"><span aria-hidden="true">✚</span>Doctors</button>
           <button class="nav-item" type="button" data-nav="queue"><span aria-hidden="true">◷</span>Queue Management</button>
           <button class="nav-item" type="button" data-nav="certificates"><span aria-hidden="true">▤</span>Certificate Requests</button>
           <button class="nav-item" type="button" data-nav="patients"><span aria-hidden="true">♧</span>Patients</button>
@@ -107,6 +108,19 @@
           <section class="page-view" id="page-appointments" hidden>
             <div class="page-heading"><div><p class="eyebrow">SCHEDULE</p><h1>Appointments</h1><p class="muted">Review and update patient visits.</p></div><button class="secondary-button" type="button" data-refresh>↻ Refresh</button></div>
             <article class="panel"><div class="table-toolbar"><label class="search-box">Search appointments<input id="appointmentSearch" type="search" placeholder="Patient, doctor, or department"></label></div><div class="table-wrap"><table><thead><tr><th>Patient</th><th>Doctor / Department</th><th>Date &amp; time</th><th>Queue #</th><th>Status</th><th>Action</th></tr></thead><tbody id="appointmentsTable"></tbody></table></div></article>
+          </section>
+
+          <section class="page-view" id="page-doctors" hidden>
+            <div class="page-heading"><div><p class="eyebrow">CLINIC STAFF</p><h1>Doctors</h1><p class="muted">Add doctors who can receive patient bookings.</p></div><button class="secondary-button" type="button" data-refresh>↻ Refresh</button></div>
+            <div class="form-list-grid">
+              <form class="panel admin-form" id="doctorForm">
+                <h2>Add doctor</h2>
+                <label for="doctorName">Doctor name<input id="doctorName" name="name" maxlength="100" required placeholder="Dr. Juan Dela Cruz"></label>
+                <label for="doctorDepartment">Department<input id="doctorDepartment" name="department" maxlength="100" required placeholder="General Medicine"></label>
+                <button class="primary-button" type="submit">Add doctor</button>
+              </form>
+              <article class="panel"><div class="panel-heading"><div><p class="eyebrow">DIRECTORY</p><h2>Available doctors</h2></div></div><div class="table-wrap"><table><thead><tr><th>Doctor</th><th>Department</th><th>Action</th></tr></thead><tbody id="doctorsTable"></tbody></table></div></article>
+            </div>
           </section>
 
           <section class="page-view" id="page-queue" hidden>

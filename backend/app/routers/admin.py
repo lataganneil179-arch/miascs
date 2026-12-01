@@ -1,6 +1,7 @@
 """Administrator authentication and staff dashboard APIs."""
 
 from datetime import datetime, timezone
+import hashlib
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -12,14 +13,19 @@ from ..accounts import count_patient_accounts, find_patient
 from ..config import get_settings
 from ..deps import CurrentUser, get_admin_user
 from ..firebase import db, query_equals
+from ..queueing import department_queue_key, issue_ticket
 from ..ratelimit import LoginThrottle
 from ..schemas import (
     AdminAnnouncementCreate,
     AdminAppointmentOut,
+    AdminAppointmentMessageOut,
+    AdminAppointmentMessageUpdate,
     AdminAppointmentStatusUpdate,
     AdminCertificateOut,
     AdminCertificateStatusUpdate,
     AdminDashboardOut,
+    AdminDoctorCreate,
+    AdminDoctorOut,
     AdminLoginRequest,
     AdminLoginResponse,
     AdminPatientOut,
@@ -28,7 +34,7 @@ from ..schemas import (
     AnnouncementOut,
 )
 from ..security import create_token, hash_password, verify_password
-from ..serializers import clinic_today, to_iso
+from ..serializers import clinic_date, clinic_now, clinic_today, slot_start, to_iso
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -193,6 +199,98 @@ def set_patient_status(
     )
 
 
+@router.get("/doctors", response_model=list[AdminDoctorOut])
+def list_doctors(_: CurrentUser = Depends(get_admin_user)) -> list[AdminDoctorOut]:
+    snapshots = db().collection("doctors").limit(MAX_ADMIN_ROWS).stream(
+        retry=None, timeout=8
+    )
+    doctors = []
+    for snapshot in snapshots:
+        data = snapshot.to_dict() or {}
+        doctors.append(
+            AdminDoctorOut(
+                id=snapshot.id,
+                name=data.get("name", ""),
+                department=data.get("department", ""),
+                department_id=data.get("department_id", ""),
+            )
+        )
+    doctors.sort(key=lambda doctor: (doctor.department.lower(), doctor.name.lower()))
+    return doctors
+
+
+@router.post("/doctors", response_model=AdminDoctorOut, status_code=201)
+def create_doctor(
+    payload: AdminDoctorCreate,
+    _: CurrentUser = Depends(get_admin_user),
+) -> AdminDoctorOut:
+    client = db()
+    department_key = payload.department.casefold()
+    departments = list(
+        client.collection("departments").limit(MAX_ADMIN_ROWS).stream(
+            retry=None, timeout=8
+        )
+    )
+    department_snapshot = next(
+        (
+            snapshot
+            for snapshot in departments
+            if (snapshot.to_dict() or {}).get("name", "").strip().casefold()
+            == department_key
+        ),
+        None,
+    )
+    department_ref = None
+    if department_snapshot:
+        department_id = department_snapshot.id
+        department_name = (department_snapshot.to_dict() or {})["name"].strip()
+    else:
+        department_id = f"custom-{hashlib.sha256(department_key.encode('utf-8')).hexdigest()[:24]}"
+        department_name = payload.department
+        department_ref = client.collection("departments").document(department_id)
+        existing_department = department_ref.get()
+        if existing_department.exists:
+            department_data = existing_department.to_dict() or {}
+            department_name = department_data.get("name", department_name)
+
+    reference = client.collection("doctors").document()
+    batch = client.batch()
+    if department_ref is not None and not existing_department.exists:
+        order = max(
+            (int((snapshot.to_dict() or {}).get("order", 0)) for snapshot in departments),
+            default=0,
+        )
+        batch.set(department_ref, {"name": department_name, "order": order + 1})
+    batch.set(
+        reference,
+        {
+            "name": payload.name,
+            "department": department_name,
+            "department_id": department_id,
+            "created_at": datetime.now(timezone.utc),
+        },
+    )
+    batch.commit()
+    return AdminDoctorOut(
+        id=reference.id,
+        name=payload.name,
+        department=department_name,
+        department_id=department_id,
+    )
+
+
+@router.delete("/doctors/{doctor_id}")
+def delete_doctor(
+    doctor_id: str,
+    _: CurrentUser = Depends(get_admin_user),
+) -> dict[str, bool]:
+    reference = db().collection("doctors").document(doctor_id)
+    if not reference.get().exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doctor not found")
+    reference.delete()
+    return {"deleted": True}
+
+
 @router.get("/appointments", response_model=list[AdminAppointmentOut])
 def list_appointments(_: CurrentUser = Depends(get_admin_user)) -> list[AdminAppointmentOut]:
     appointment_docs = list(
@@ -232,10 +330,69 @@ def list_appointments(_: CurrentUser = Depends(get_admin_user)) -> list[AdminApp
                 time=data.get("time", ""),
                 status=data.get("status", "confirmed"),
                 queue_number=data.get("queue_number"),
+                admin_message=data.get("admin_message"),
             )
         )
     items.sort(key=lambda appointment: (appointment.date, appointment.time))
     return items
+
+
+@firestore.transactional
+def _transition_appointment(
+    transaction: Any, reference: Any, new_status: str
+) -> dict[str, Any]:
+    snapshot = reference.get(transaction=transaction)
+    if not snapshot.exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+
+    data = snapshot.to_dict() or {}
+    current_status = data.get("status", "confirmed")
+    if current_status == new_status:
+        return data
+
+    transitions = {
+        "pending": {"confirmed", "cancelled"},
+        "confirmed": {"completed", "cancelled"},
+    }
+    if new_status not in transitions.get(current_status, set()):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot change appointment from {current_status} to {new_status}",
+        )
+
+    date_key = data.get("date_key") or clinic_date(data["date"])
+    scheduled = slot_start(date_key, data.get("time", "00:00"))
+    now = clinic_now()
+    if new_status == "confirmed" and scheduled <= now:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This booking time has passed and can no longer be confirmed",
+        )
+    if new_status == "completed" and scheduled > now:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An appointment can only be completed after its booked date and time",
+        )
+
+    updates: dict[str, Any] = {
+        "status": new_status,
+        "updated_at": datetime.now(timezone.utc),
+    }
+    if new_status == "confirmed":
+        updates["queue_number"] = issue_ticket(
+            transaction,
+            date_key,
+            department_queue_key(data),
+            data.get("department_id"),
+        )
+        updates["confirmed_at"] = updates["updated_at"]
+    elif new_status == "completed":
+        updates["completed_at"] = updates["updated_at"]
+    else:
+        updates["cancelled_at"] = updates["updated_at"]
+
+    transaction.update(reference, updates)
+    return {**data, **updates}
 
 
 @router.patch("/appointments/{appointment_id}", response_model=AdminAppointmentOut)
@@ -245,24 +402,7 @@ def update_appointment_status(
     _: CurrentUser = Depends(get_admin_user),
 ) -> AdminAppointmentOut:
     reference = db().collection("appointments").document(appointment_id)
-    snapshot = reference.get()
-    if not snapshot.exists:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
-
-    data = snapshot.to_dict() or {}
-    current_status = data.get("status", "confirmed")
-    if current_status != "confirmed" and current_status != payload.status:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Only confirmed appointments can be updated",
-        )
-    if current_status != payload.status:
-        reference.update(
-            {
-                "status": payload.status,
-                "updated_at": datetime.now(timezone.utc),
-            }
-        )
+    data = _transition_appointment(db().transaction(), reference, payload.status)
 
     patient_id = data.get("patient_id", "")
     patient_snapshot = db().collection("patients").document(patient_id).get()
@@ -276,8 +416,34 @@ def update_appointment_status(
         department=data.get("department", ""),
         date=to_iso(data.get("date")),
         time=data.get("time", ""),
-        status=payload.status,
+        status=data.get("status", "confirmed"),
         queue_number=data.get("queue_number"),
+        admin_message=data.get("admin_message"),
+    )
+
+
+@router.patch(
+    "/appointments/{appointment_id}/message",
+    response_model=AdminAppointmentMessageOut,
+)
+def update_appointment_message(
+    appointment_id: str,
+    payload: AdminAppointmentMessageUpdate,
+    _: CurrentUser = Depends(get_admin_user),
+) -> AdminAppointmentMessageOut:
+    reference = db().collection("appointments").document(appointment_id)
+    snapshot = reference.get()
+    if not snapshot.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found"
+        )
+
+    sent_at = datetime.now(timezone.utc)
+    reference.update({"admin_message": payload.message, "admin_message_at": sent_at})
+    return AdminAppointmentMessageOut(
+        id=appointment_id,
+        message=payload.message,
+        sent_at=to_iso(sent_at),
     )
 
 

@@ -88,9 +88,9 @@
 
   <div class="top"><div class="logo"><b><i data-i="plus"></i></b>MIASCS</div>
 
-    <div style="display:flex;gap:8px"><button class="ib red" data-t="Emergency line: calling the infirmary…" aria-label="Emergency"><i data-i="plus"></i></button><button class="ib" data-go="profile" data-account-initials>JS</button></div></div>
+    <div style="display:flex;gap:8px"><button class="ib" id="refreshHome" type="button" aria-label="Refresh dashboard" title="Refresh dashboard">↻</button><button class="ib red" data-t="Emergency line: calling the infirmary…" aria-label="Emergency"><i data-i="plus"></i></button><button class="ib" data-go="profile" data-account-initials>JS</button></div></div>
 
-  <div class="pin"><em>PINNED</em>Free Flu Vaccination this Friday<a href="#" data-t="Free flu vaccination: Friday, 8:00 AM to 3:00 PM">View ›</a></div>
+  <div class="pin" id="pinnedAnnouncement" hidden></div>
 
   <div class="hero"><small id="homeGreeting">YOUR HEALTH, YOUR SCHEDULE</small><h2>Book Appointment</h2><p>Schedule your visit in a few clicks.</p>
 
@@ -100,12 +100,6 @@
 
   <div class="card" id="next"></div>
 
-  <div class="card"><div class="ch"><div class="ic"><i data-i="plus"></i></div><div><h3>Nurse on Duty</h3><small>Available for assistance</small></div></div>
-
-    <div class="nurse"><div class="ph">MS</div><div><b>Nurse Maria Santos</b><small>Registered Nurse</small><em>Available</em></div></div>
-
-    <div class="hours"><span>Infirmary hours</span><div><b>Monday–Saturday</b>7:00 AM – 6:00 PM</div></div></div>
-
   <div class="sh"><h3>Quick Actions</h3><small>Everything you need, one tap away</small></div>
 
   <div class="qa">
@@ -114,17 +108,13 @@
 
     <button data-go="certificates"><span class="ic"><i data-i="file"></i></span>Request Certificate</button>
 
-    <button data-t="Your health records open here"><span class="ic"><i data-i="plus"></i></span>View Health Records</button>
+    <button data-go="appointments"><span class="ic"><i data-i="cal"></i></span>My Appointments</button>
 
-    <button data-t="Contact: Montalban Infirmary front desk"><span class="ic"><i data-i="phone"></i></span>Contact Infirmary</button></div>
+    <button data-go="profile"><span class="ic"><i data-i="user"></i></span>My Profile</button></div>
 
   <div class="sh flex"><div><h3>Latest Announcements</h3><small>Updates from Montalban Infirmary</small></div><a href="#" data-t="All announcements open here">See all ›</a></div>
 
-  <div class="ann"><div class="m"><span class="tag">HEALTH ADVISORY</span>Oct. 14, 2026</div><h4>Free flu vaccination this Friday</h4><p>Available for registered patients from 8:00 AM to 3:00 PM.</p><a href="#" data-t="Full announcement opens here">Read more ›</a></div>
-
-  <div class="ann"><div class="m"><span class="tag b">VACCINATION DRIVE</span>Oct. 12, 2026</div><h4>Community vaccination registration is open</h4><p>Reserve a slot for the October community vaccination drive.</p><a href="#" data-t="Full announcement opens here">Read more ›</a></div>
-
-  <div class="ann"><div class="m"><span class="tag o">SCHEDULE CHANGE</span>Oct. 10, 2026</div><h4>Updated outpatient clinic hours</h4><p>The outpatient department is now open Monday to Saturday.</p><a href="#" data-t="Full announcement opens here">Read more ›</a></div>
+  <div id="announcementsList" aria-live="polite"><div class="ann"><p class="empty">Log in to view the latest announcements.</p></div></div>
 
   <div class="tip"><div class="ic"><i data-i="plus"></i></div><div><small>HEALTH TIP OF THE DAY</small><h4>Stay hydrated</h4><p>Drink 6–8 glasses of water daily to help your body function at its best.</p></div></div>
 

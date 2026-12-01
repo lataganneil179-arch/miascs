@@ -4,7 +4,6 @@ Booking and rescheduling run inside Firestore transactions so that queue
 numbers are never duplicated and a doctor's time slot can't be double-booked.
 """
 
-import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -13,6 +12,7 @@ from google.cloud import firestore
 
 from ..deps import CurrentUser, ensure_owner, get_current_user
 from ..firebase import db, query_equals
+from ..queueing import department_queue_key, issue_ticket
 from ..schemas import AppointmentCreate, AppointmentOut, AppointmentUpdate
 from ..serializers import (
     appointment_out,
@@ -32,15 +32,6 @@ def _bad_request(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
-def _slugify(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or "general"
-
-
-def _dept_key(data: dict[str, Any]) -> str:
-    """Stable key for a department's daily queue counter."""
-    return data.get("department_id") or _slugify(data.get("department", ""))
-
-
 def _validate_slot(date_key: str, slot: str) -> None:
     if date_key < clinic_today():
         raise _bad_request("Choose today or a later date")
@@ -56,32 +47,9 @@ def _slot_taken(
         if doc.id == exclude_id:
             continue
         data = doc.to_dict() or {}
-        if data.get("status") == "confirmed" and data.get("time") == slot:
+        if data.get("status") in {"pending", "confirmed"} and data.get("time") == slot:
             return True
     return False
-
-
-def _issue_ticket(
-    transaction: Any, date_key: str, dept_key: str, department_id: str | None
-) -> int:
-    """Next queue number for a department on a day (reads first, then writes)."""
-    counter_ref = db().collection("queue_counters").document(f"{date_key}__{dept_key}")
-    counter = counter_ref.get(transaction=transaction)
-
-    is_today = date_key == clinic_today()
-    queue_ref = db().collection("queues").document(department_id) if department_id else None
-    queue_snap = queue_ref.get(transaction=transaction) if (is_today and queue_ref) else None
-
-    last = int((counter.to_dict() or {}).get("last", 0)) if counter.exists else 0
-    if queue_snap is not None and queue_snap.exists:
-        # Staff-issued tickets for today live on the queue document; never go below them.
-        last = max(last, int((queue_snap.to_dict() or {}).get("last_issued", 0)))
-
-    number = last + 1
-    transaction.set(counter_ref, {"last": number})
-    if queue_snap is not None and queue_snap.exists:
-        transaction.update(queue_ref, {"last_issued": number})
-    return number
 
 
 @firestore.transactional
@@ -93,10 +61,7 @@ def _book_txn(
             status_code=status.HTTP_409_CONFLICT,
             detail="That time slot is already booked. Please choose another.",
         )
-    number = _issue_ticket(
-        transaction, record["date_key"], _dept_key(record), record.get("department_id")
-    )
-    saved = {**record, "queue_number": number}
+    saved = {**record, "queue_number": None}
     reference = db().collection(COLLECTION).document()
     transaction.set(reference, saved)
     return reference.id, saved
@@ -117,8 +82,8 @@ def _reschedule_txn(
 
     data = snapshot.to_dict() or {}
     ensure_owner(user, data.get("patient_id", ""))
-    if data.get("status") != "confirmed":
-        raise _bad_request("Only upcoming visits can be rescheduled")
+    if data.get("status") not in {"pending", "confirmed"}:
+        raise _bad_request("Only pending or confirmed visits can be rescheduled")
 
     if _slot_taken(transaction, data.get("doctor_id", ""), date_key, slot, exclude_id=reference.id):
         raise HTTPException(
@@ -132,10 +97,12 @@ def _reschedule_txn(
         "time": slot,
         "updated_at": datetime.now(timezone.utc),
     }
-    if date_key != data.get("date_key"):
-        # A ticket belongs to a single day: moving to another day needs a new one.
-        updates["queue_number"] = _issue_ticket(
-            transaction, date_key, _dept_key(data), data.get("department_id")
+    if date_key != data.get("date_key") and data.get("status") == "confirmed":
+        updates["queue_number"] = issue_ticket(
+            transaction,
+            date_key,
+            department_queue_key(data),
+            data.get("department_id"),
         )
 
     transaction.update(reference, updates)
@@ -172,7 +139,7 @@ def create_appointment(
         "date": scheduled,
         "date_key": date_key,
         "time": payload.time,
-        "status": "confirmed",
+        "status": "pending",
         "queue_number": None,
         "created_at": datetime.now(timezone.utc),
     }

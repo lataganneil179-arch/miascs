@@ -79,4 +79,5 @@ def appointment_out(doc_id: str, data: dict[str, Any]) -> AppointmentOut:
         time=data.get("time", ""),
         status=status,
         queue_number=data.get("queue_number"),
+        admin_message=data.get("admin_message"),
     )

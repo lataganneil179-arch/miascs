@@ -49,7 +49,7 @@ class ApiModel(BaseModel):
 
 
 Role = Literal["patient"]
-AppointmentStatus = Literal["confirmed", "completed", "cancelled"]
+AppointmentStatus = Literal["pending", "confirmed", "completed", "cancelled"]
 AdminRole = Literal["administrator"]
 
 
@@ -134,6 +134,7 @@ class AppointmentOut(ApiModel):
     time: str
     status: AppointmentStatus
     queue_number: int | None = None
+    admin_message: str | None = None
 
 
 class AppointmentCreate(ApiModel):
@@ -162,6 +163,18 @@ class AdminPatientStatusUpdate(ApiModel):
     is_active: bool
 
 
+class AdminDoctorCreate(ApiModel):
+    name: PersonName
+    department: PersonName
+
+
+class AdminDoctorOut(ApiModel):
+    id: str
+    name: str
+    department: str
+    department_id: str
+
+
 class AdminAppointmentOut(ApiModel):
     id: str
     patient_id: str
@@ -173,10 +186,23 @@ class AdminAppointmentOut(ApiModel):
     time: str
     status: AppointmentStatus
     queue_number: int | None = None
+    admin_message: str | None = None
+
+
+class AdminAppointmentMessageUpdate(ApiModel):
+    message: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
+    ]
+
+
+class AdminAppointmentMessageOut(ApiModel):
+    id: str
+    message: str
+    sent_at: str
 
 
 class AdminAppointmentStatusUpdate(ApiModel):
-    status: Literal["completed", "cancelled"]
+    status: Literal["confirmed", "completed", "cancelled"]
 
 
 class AdminQueueOut(ApiModel):

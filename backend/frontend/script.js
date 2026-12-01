@@ -14,7 +14,7 @@ const configuredApiUrl = viteEnv.VITE_API_URL?.trim();
 const API_URL = (
     configuredApiUrl || (
         viteEnv.DEV || ["localhost", "127.0.0.1"].includes(location.hostname)
-            ? "http://127.0.0.1:8000"
+            ? "http://127.0.0.1:8001"
             : ""
     )
 ).replace(/\/+$/, "");
@@ -22,7 +22,8 @@ const API_URL = (
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
-let authToken = null;
+const PATIENT_TOKEN_KEY = 'miascsPatientToken';
+let authToken = sessionStorage.getItem(PATIENT_TOKEN_KEY);
 
 // ==========================================
 // 2. ICONS
@@ -107,8 +108,9 @@ addEventListener('hashchange', () => {
 
 let appointments = [];
 let certificateRequests = [];
+let announcements = [];
 let tab = 'up';
-let doctorsLoaded = false;
+let dashboardRefreshInProgress = false;
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
     '&': '&amp;',
@@ -145,13 +147,53 @@ async function readApiResponse(response, fallback) {
     return result;
 }
 
+function renderAnnouncements() {
+    const pinnedAnnouncement = announcements.find(announcement => announcement.pinned);
+    const pinnedElement = $('#pinnedAnnouncement');
+    pinnedElement.hidden = !pinnedAnnouncement;
+    pinnedElement.innerHTML = pinnedAnnouncement
+        ? `<em>PINNED</em><span>${escapeHtml(pinnedAnnouncement.title)}</span>`
+        : '';
+
+    const list = $('#announcementsList');
+    list.innerHTML = announcements.length
+        ? announcements.slice(0, 3).map(announcement => {
+            const publishedDate = announcement.publishedAt
+                ? new Date(announcement.publishedAt).toLocaleDateString('en-PH', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric'
+                })
+                : '';
+            return `
+                <article class="ann">
+                    <div class="m">
+                        <span class="tag">${escapeHtml(announcement.category)}</span>
+                        <time>${escapeHtml(publishedDate)}</time>
+                    </div>
+                    <h4>${escapeHtml(announcement.title)}</h4>
+                    <p>${escapeHtml(announcement.body)}</p>
+                </article>
+            `;
+        }).join('')
+        : '<div class="ann"><p class="empty">No announcements yet.</p></div>';
+}
+
+async function loadAnnouncements() {
+    const response = await fetch(`${API_URL}/api/announcements`, {
+        headers: { 'Accept': 'application/json' }
+    });
+    announcements = await readApiResponse(response, 'Unable to load announcements.');
+    renderAnnouncements();
+}
+
 // ==========================================
 // 6. RENDER APPOINTMENTS
 // ==========================================
 
 function renderList() {
     const statuses = {
-        up: ['confirmed'],
+        up: ['pending', 'confirmed'],
         past: ['completed'],
         cx: ['cancelled']
     };
@@ -186,10 +228,16 @@ function renderList() {
 
                 <div class="bt">
                     <span>${escapeHtml(a.date.slice(0, 10))} · ${escapeHtml(a.time)}</span>
-                    <span class="st ${tab === 'cx' ? 'x' : ''}">
-                        ${tab === 'cx' ? 'Canceled' : tab === 'past' ? 'Completed' : 'Confirmed'}
+                    <span class="st ${a.status === 'cancelled' ? 'x' : a.status === 'pending' ? 'pending' : ''}">
+                        ${a.status === 'pending' ? 'Waiting for confirmation' : tab === 'cx' ? 'Canceled' : tab === 'past' ? 'Completed' : 'Confirmed'}
                     </span>
                 </div>
+                ${a.adminMessage ? `
+                    <div class="appointment-message">
+                        <b>Message from the clinic</b>
+                        <p>${escapeHtml(a.adminMessage)}</p>
+                    </div>
+                ` : ''}
             </button>
         `).join('')
         : '<p class="empty">No appointments here yet.</p>';
@@ -239,17 +287,53 @@ async function loadCertificateRequests() {
     renderCertificateRequests();
 }
 
+async function refreshPortalData(notify = false) {
+    if (!authToken || dashboardRefreshInProgress) return [];
+
+    dashboardRefreshInProgress = true;
+    const tasks = [
+        loadAppointments(),
+        loadCertificateRequests(),
+        loadAnnouncements()
+    ];
+    if (!$('#bookingForm').hidden) tasks.push(loadDoctors());
+
+    try {
+        const results = await Promise.allSettled(tasks);
+        const errors = results
+            .filter(result => result.status === 'rejected')
+            .map(result => result.reason);
+        errors.forEach(error => console.error('Dashboard refresh error:', error));
+
+        if (errors.some(error => error.message === 'Not authenticated')) {
+            authToken = null;
+            sessionStorage.removeItem(PATIENT_TOKEN_KEY);
+            show('login');
+            toast('Your session has expired. Please log in again.');
+        } else if (notify && errors.length) {
+            toast(errors[0].message || 'Unable to refresh dashboard data.');
+        } else if (notify) {
+            toast('Dashboard refreshed.');
+        }
+
+        return errors;
+    } finally {
+        dashboardRefreshInProgress = false;
+    }
+}
+
 // ==========================================
 // 7. NEXT APPOINTMENT
 // ==========================================
 
 function renderNext() {
     const a = appointments
-        .filter(appointment => appointment.status === 'confirmed')
+        .filter(appointment => ['pending', 'confirmed'].includes(appointment.status))
         .sort((left, right) =>
             `${left.date}${left.time}`.localeCompare(`${right.date}${right.time}`)
         )[0];
 
+    const isPending = a?.status === 'pending';
     $('#next').innerHTML = a
         ? `
             <div class="ch">
@@ -258,7 +342,9 @@ function renderNext() {
                     <h3>Next Appointment</h3>
                     <small>Your upcoming visit</small>
                 </div>
-                <span class="badge">Confirmed</span>
+                <span class="badge ${isPending ? 'pending' : ''}">
+                    ${isPending ? 'Awaiting confirmation' : 'Confirmed'}
+                </span>
             </div>
 
             <div class="date">
@@ -294,7 +380,9 @@ function renderNext() {
             <button class="btn" type="button" data-book>Book an appointment</button>
         `;
 
-    const queueAppointment = a && a.queueNumber
+    const queueAppointment = a?.status === 'pending'
+        ? '<p class="empty">Your booking is waiting for admin confirmation. Your queue number will be assigned after confirmation.</p>'
+        : a && a.queueNumber
         ? `<p class="empty">Your appointment ticket is <b>#${escapeHtml(a.queueNumber)}</b>.</p>`
         : '<p class="empty">Your queue number will appear here after you book an appointment.</p>';
     $('#queueStatus').innerHTML = `
@@ -316,8 +404,10 @@ async function openBookingForm() {
     date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
     $('#bookDate').min = date.toISOString().slice(0, 10);
 
-    if (doctorsLoaded) return;
+    await loadDoctors();
+}
 
+async function loadDoctors() {
     const response = await fetch(`${API_URL}/api/departments`, {
         headers: { 'Accept': 'application/json' }
     });
@@ -328,6 +418,8 @@ async function openBookingForm() {
     }
 
     const doctorSelect = $('#bookDoctor');
+    const selectedDoctor = doctorSelect.value;
+    doctorSelect.length = 1;
     departments.forEach(department => {
         (department.doctors || []).forEach(doctor => {
             doctorSelect.add(new Option(
@@ -336,7 +428,9 @@ async function openBookingForm() {
             ));
         });
     });
-    doctorsLoaded = true;
+    if ([...doctorSelect.options].some(option => option.value === selectedDoctor)) {
+        doctorSelect.value = selectedDoctor;
+    }
 
     if (!doctorSelect.options.length || doctorSelect.options.length === 1) {
         toast('No doctors are available for booking right now.');
@@ -377,7 +471,7 @@ $('#bookingForm').addEventListener('submit', async event => {
             button.classList.toggle('on', button.dataset.k === tab);
         });
         renderList();
-        toast('Appointment booked successfully.');
+        toast('Booking request sent. Please wait for admin confirmation.');
     } catch (error) {
         console.error('Appointment booking error:', error);
         toast(error.message || 'Unable to book appointment.');
@@ -643,35 +737,20 @@ $('#loginBtn').onclick = async () => {
         const result = await readApiResponse(response, 'Invalid login credentials.');
 
         authToken = result.token;
+        sessionStorage.setItem(PATIENT_TOKEN_KEY, authToken);
 
         appointments = [];
         renderList();
         const patient = result.patient;
         const username = patient.username || identifier;
 
-        $('#homeGreeting').textContent = `Welcome, ${username}`;
-        $('#profileUsername').textContent = username;
-        $('#patientCode').textContent = `Patient ID: ${patient.patientCode}`;
-        $$('[data-account-initials]').forEach(element => {
-            element.textContent = username.slice(0, 2).toUpperCase();
-        });
+        renderPatientProfile(patient, username);
 
         // Open patient dashboard
         go('home');
 
         toast('Login successful!');
-        try {
-            await loadAppointments();
-        } catch (error) {
-            console.error('Appointment loading error:', error);
-            toast(error.message || 'Unable to load appointments.');
-        }
-        try {
-            await loadCertificateRequests();
-        } catch (error) {
-            console.error('Certificate request loading error:', error);
-            toast(error.message || 'Unable to load certificate requests.');
-        }
+        await refreshPortalData();
 
     } catch (error) {
 
@@ -690,6 +769,44 @@ $('#loginBtn').onclick = async () => {
     }
 };
 
+function renderPatientProfile(patient, fallbackUsername = '') {
+    const username = patient.username || fallbackUsername;
+    $('#homeGreeting').textContent = `Welcome, ${username}`;
+    $('#profileUsername').textContent = username;
+    $('#patientCode').textContent = `Patient ID: ${patient.patientCode}`;
+    $$('[data-account-initials]').forEach(element => {
+        element.textContent = username.slice(0, 2).toUpperCase();
+    });
+}
+
+async function restorePatientSession() {
+    if (!authToken) return;
+
+    try {
+        const response = await fetch(`${API_URL}/api/me`, {
+            headers: {
+                'Authorization': `Bearer ${authToken}`,
+                'Accept': 'application/json'
+            }
+        });
+        const patient = await readApiResponse(response, 'Unable to restore your session.');
+        renderPatientProfile(patient, patient.username);
+        show('home');
+        if (location.hash !== '#home') go('home');
+        await refreshPortalData();
+    } catch (error) {
+        console.error('Session restore error:', error);
+        if (error.message === 'Not authenticated') {
+            authToken = null;
+            sessionStorage.removeItem(PATIENT_TOKEN_KEY);
+            show('login');
+            toast('Your session has expired. Please log in again.');
+            return;
+        }
+        toast(error.message || 'Unable to restore your session.');
+    }
+}
+
 // ==========================================
 // 13. LOGOUT
 // ==========================================
@@ -697,6 +814,7 @@ $('#loginBtn').onclick = async () => {
 $('#logout').onclick = () => {
 
     authToken = null;
+    sessionStorage.removeItem(PATIENT_TOKEN_KEY);
     appointments = [];
     certificateRequests = [];
     renderList();
@@ -708,6 +826,24 @@ $('#logout').onclick = () => {
 
     toast('You have been logged out.');
 };
+
+$('#refreshHome').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        await refreshPortalData(true);
+    } finally {
+        button.disabled = false;
+    }
+});
+
+const refreshWhenVisible = () => {
+    if (authToken && !document.hidden) refreshPortalData();
+};
+
+document.addEventListener('visibilitychange', refreshWhenVisible);
+window.addEventListener('focus', refreshWhenVisible);
+setInterval(refreshWhenVisible, 60_000);
 
 $('#certificateForm').addEventListener('submit', async event => {
     event.preventDefault();
@@ -772,4 +908,5 @@ icons();
 
 renderList();
 
-show(location.hash.slice(1) || 'login');
+show(authToken ? 'login' : (location.hash.slice(1) || 'login'));
+restorePatientSession();

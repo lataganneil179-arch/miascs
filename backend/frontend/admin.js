@@ -3,7 +3,7 @@ const configuredApiUrl = env.VITE_API_URL?.trim();
 const API_URL = (
   configuredApiUrl ||
   (env.DEV || ["localhost", "127.0.0.1"].includes(location.hostname)
-    ? "http://127.0.0.1:8000"
+    ? "http://127.0.0.1:8001"
     : "")
 ).replace(/\/+$/, "");
 
@@ -27,6 +27,7 @@ const state = {
   admin: readStoredAdmin(),
   dashboard: null,
   queues: [],
+  doctors: [],
   appointments: [],
   patients: [],
   certificates: [],
@@ -242,9 +243,15 @@ function renderAppointments() {
         <td>${escapeHtml(formatDate(item.date))}<small>${escapeHtml(item.time)}</small></td>
         <td>${item.queueNumber == null ? "—" : `#${escapeHtml(item.queueNumber)}`}</td>
         <td>${badge(item.status)}</td>
-        <td>${item.status === "confirmed" ? `
-          <button class="row-action" type="button" data-appointment-action="completed" data-id="${escapeHtml(item.id)}">Complete</button>
-          <button class="row-action danger" type="button" data-appointment-action="cancelled" data-id="${escapeHtml(item.id)}">Cancel</button>` : "—"}</td>
+        <td>${item.status === "pending" ? `
+          <button class="row-action" type="button" data-appointment-action="confirmed" data-id="${escapeHtml(item.id)}">Confirm booking</button>
+          <button class="row-action danger" type="button" data-appointment-action="cancelled" data-id="${escapeHtml(item.id)}">Cancel</button>`
+          : item.status === "confirmed" ? `
+            <button class="row-action" type="button" data-appointment-action="completed" data-id="${escapeHtml(item.id)}">Complete</button>
+            <button class="row-action danger" type="button" data-appointment-action="cancelled" data-id="${escapeHtml(item.id)}">Cancel</button>`
+            : ""}
+          <button class="row-action" type="button" data-appointment-message="${escapeHtml(item.id)}">${item.adminMessage ? "Edit message" : "Add message"}</button>
+        </td>
       </tr>`).join("")
     : setEmptyRow(6, query ? "No matching appointments." : "No appointments found.");
 }
@@ -266,6 +273,15 @@ function renderPatients() {
         <td><button class="row-action ${patient.isActive ? "danger" : ""}" type="button" data-patient-toggle="${escapeHtml(patient.id)}" data-active="${patient.isActive}">${patient.isActive ? "Deactivate" : "Reactivate"}</button></td>
       </tr>`).join("")
     : setEmptyRow(6, query ? "No matching patients." : "No patient accounts found.");
+}
+
+function renderDoctors() {
+  $("#doctorsTable").innerHTML = state.doctors.length
+    ? state.doctors.map((doctor) => `
+      <tr><td><strong>${escapeHtml(doctor.name)}</strong></td>
+      <td>${escapeHtml(doctor.department)}</td>
+      <td><button class="row-action danger" type="button" data-doctor-delete="${escapeHtml(doctor.id)}">Remove</button></td></tr>`).join("")
+    : setEmptyRow(3, "No doctors have been added.");
 }
 
 function renderCertificates() {
@@ -337,11 +353,12 @@ function closeSidebar() {
 
 async function refreshAll() {
   showPageError("");
-  const [dashboard, queues, appointments, patients, certificates, announcements] = await Promise.all([
+  const [dashboard, queues, appointments, patients, doctors, certificates, announcements] = await Promise.all([
     api("/api/admin/dashboard"),
     api("/api/admin/queues"),
     api("/api/admin/appointments"),
     api("/api/admin/patients"),
+    api("/api/admin/doctors"),
     api("/api/admin/certificate-requests"),
     api("/api/announcements", {}, false),
   ]);
@@ -349,11 +366,13 @@ async function refreshAll() {
   state.queues = queues;
   state.appointments = appointments;
   state.patients = patients;
+  state.doctors = doctors;
   state.certificates = certificates;
   state.announcements = announcements;
   renderDashboard();
   renderAppointments();
   renderPatients();
+  renderDoctors();
   renderCertificates();
   renderQueues();
   renderAnnouncements();
@@ -392,15 +411,63 @@ async function updateQueue(queueId) {
 
 async function updateAppointment(appointmentId, newStatus) {
   if (newStatus === "cancelled" && !window.confirm("Cancel this appointment?")) return;
+  if (newStatus === "confirmed" && !window.confirm(
+    "Confirm this booking? The patient will be able to attend on the booked date."
+  )) return;
   try {
     await api(`/api/admin/appointments/${encodeURIComponent(appointmentId)}`, {
       method: "PATCH",
       body: JSON.stringify({ status: newStatus }),
     });
-    toast(`Appointment ${newStatus}.`);
+    const message = {
+      confirmed: "Booking confirmed. The patient may attend on the booked date.",
+      completed: "Appointment marked complete.",
+      cancelled: "Appointment cancelled.",
+    };
+    toast(message[newStatus] || "Appointment updated.");
     await refreshAll();
   } catch (error) {
     showPageError(error.message || "Unable to update appointment.");
+  }
+}
+
+async function messageAppointment(appointmentId) {
+  const appointment = state.appointments.find((item) => item.id === appointmentId);
+  if (!appointment) return;
+  const message = window.prompt(
+    `Message for ${appointment.patientName} (up to 1,000 characters):`,
+    appointment.adminMessage || "",
+  );
+  if (message === null) return;
+  if (!message.trim()) {
+    toast("Please enter a message for the patient.");
+    return;
+  }
+  try {
+    await api(`/api/admin/appointments/${encodeURIComponent(appointmentId)}/message`, {
+      method: "PATCH",
+      body: JSON.stringify({ message }),
+    });
+    toast("Message sent to the patient.");
+    await refreshAll();
+  } catch (error) {
+    showPageError(error.message || "Unable to send the patient message.");
+  }
+}
+
+async function removeDoctor(doctorId) {
+  const doctor = state.doctors.find((item) => item.id === doctorId);
+  if (!doctor || !window.confirm(
+    `Remove ${doctor.name} from the booking list? Existing appointment records will remain.`
+  )) return;
+  try {
+    await api(`/api/admin/doctors/${encodeURIComponent(doctorId)}`, {
+      method: "DELETE",
+    });
+    await refreshAll();
+    toast("Doctor removed from the booking list.");
+  } catch (error) {
+    showPageError(error.message || "Unable to remove doctor.");
   }
 }
 
@@ -522,6 +589,11 @@ $("#queuesGrid").addEventListener("click", (event) => {
   if (button) updateQueue(button.dataset.queueNext);
 });
 $("#appointmentsTable").addEventListener("click", (event) => {
+  const messageButton = event.target.closest("[data-appointment-message]");
+  if (messageButton) {
+    messageAppointment(messageButton.dataset.appointmentMessage);
+    return;
+  }
   const button = event.target.closest("[data-appointment-action]");
   if (button) updateAppointment(button.dataset.id, button.dataset.appointmentAction);
 });
@@ -529,12 +601,40 @@ $("#patientsTable").addEventListener("click", (event) => {
   const button = event.target.closest("[data-patient-toggle]");
   if (button) updatePatient(button.dataset.patientToggle, button.dataset.active !== "true");
 });
+$("#doctorsTable").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-doctor-delete]");
+  if (button) removeDoctor(button.dataset.doctorDelete);
+});
 $("#certificatesTable").addEventListener("click", (event) => {
   const button = event.target.closest("[data-certificate-action]");
   if (button) updateCertificate(button.dataset.id, button.dataset.certificateAction);
 });
 $("#appointmentSearch").addEventListener("input", renderAppointments);
 $("#patientSearch").addEventListener("input", renderPatients);
+
+$("#doctorForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const formData = new FormData(form);
+    await api("/api/admin/doctors", {
+      method: "POST",
+      body: JSON.stringify({
+        name: formData.get("name"),
+        department: formData.get("department"),
+      }),
+    });
+    form.reset();
+    await refreshAll();
+    toast("Doctor added and available for bookings.");
+  } catch (error) {
+    showPageError(error.message || "Unable to add doctor.");
+  } finally {
+    button.disabled = false;
+  }
+});
 
 $("#announcementForm").addEventListener("submit", async (event) => {
   event.preventDefault();
