@@ -3,8 +3,7 @@
 from dataclasses import dataclass
 
 import jwt
-from fastapi import HTTPException, status
-from fastapi import Depends
+from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .firebase import db
@@ -19,7 +18,7 @@ class CurrentUser:
     role: str
 
 
-def get_current_user(
+def get_authenticated_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> CurrentUser:
     unauthorized = HTTPException(
@@ -43,13 +42,28 @@ def get_current_user(
         raise unauthorized
 
     account = snapshot.to_dict() or {}
-    if account.get("is_active", True) is False:
+    role = account.get("role", "patient")
+    if (
+        account.get("is_active", True) is False
+        or role not in {"patient", "administrator"}
+        or claims.get("role") != role
+    ):
         raise unauthorized
 
-    return CurrentUser(id=user_id, role=account.get("role", "patient"))
+    return CurrentUser(id=user_id, role=role)
 
 
-def get_admin_user(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+def get_current_user(user: CurrentUser = Depends(get_authenticated_user)) -> CurrentUser:
+    if user.role != "patient":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+def get_admin_user(user: CurrentUser = Depends(get_authenticated_user)) -> CurrentUser:
     if user.role != "administrator":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -59,8 +73,8 @@ def get_admin_user(user: CurrentUser = Depends(get_current_user)) -> CurrentUser
 
 
 def ensure_owner(user: CurrentUser, owner_id: str) -> None:
-    """Allow the record's owner or an administrator; otherwise 403."""
-    if user.id != owner_id and user.role != "administrator":
+    """Only allow access to the current user's own records."""
+    if user.id != owner_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this record",

@@ -48,14 +48,14 @@ class ApiModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-Role = Literal["patient", "administrator"]
+Role = Literal["patient"]
 AppointmentStatus = Literal["confirmed", "completed", "cancelled"]
+AdminRole = Literal["administrator"]
 
 
 class LoginRequest(ApiModel):
     identifier: str
     password: str
-    role: Role = "patient"
 
 
 class RegisterRequest(ApiModel):
@@ -87,6 +87,25 @@ class LoginResponse(ApiModel):
     token: str
     patient: PatientOut
     role: Role
+
+
+class AdminLoginRequest(ApiModel):
+    identifier: str
+    password: str
+
+
+class AdminUserOut(ApiModel):
+    id: str
+    name: str = ""
+    email: str
+    username: str = ""
+    role: AdminRole = "administrator"
+
+
+class AdminLoginResponse(ApiModel):
+    token: str
+    admin: AdminUserOut
+    role: AdminRole = "administrator"
 
 
 class ProfileUpdate(ApiModel):
@@ -128,16 +147,19 @@ class AppointmentUpdate(ApiModel):
     time: SlotTime
 
 
-class AdminUserOut(ApiModel):
+class AdminPatientOut(ApiModel):
     id: str
     patient_code: str = ""
     name: str = ""
     username: str = ""
     email: str = ""
     phone: str = ""
-    role: Role
     is_active: bool = True
     created_at: str = ""
+
+
+class AdminPatientStatusUpdate(ApiModel):
+    is_active: bool
 
 
 class AdminAppointmentOut(ApiModel):
@@ -153,8 +175,67 @@ class AdminAppointmentOut(ApiModel):
     queue_number: int | None = None
 
 
-class UserStatusUpdate(ApiModel):
-    is_active: bool
+class AdminAppointmentStatusUpdate(ApiModel):
+    status: Literal["completed", "cancelled"]
+
+
+class AdminQueueOut(ApiModel):
+    id: str
+    department: str
+    now_serving: int = 0
+    last_issued: int = 0
+    avg_service_minutes: int = 7
+    is_live: bool = True
+
+
+class AdminDashboardOut(ApiModel):
+    total_patients: int
+    todays_appointments: int
+    completed_today: int
+    pending_certificates: int
+    today_date: str
+
+
+class AdminCertificateOut(ApiModel):
+    id: str
+    patient_id: str
+    patient_name: str = "Unknown patient"
+    patient_code: str = ""
+    certificate_type: str
+    requested_at: str = ""
+    status: Literal["pending", "approved", "rejected"]
+
+
+class AdminCertificateStatusUpdate(ApiModel):
+    status: Literal["approved", "rejected"]
+
+
+CertificateType = Literal["Medical Certificate", "Fit-to-work", "Medical Abstract"]
+CertificateStatus = Literal["pending", "approved", "rejected"]
+
+
+class CertificateRequestCreate(ApiModel):
+    certificate_type: CertificateType
+
+
+class PatientCertificateOut(ApiModel):
+    id: str
+    certificate_type: str
+    requested_at: str
+    status: CertificateStatus
+
+
+class AdminAnnouncementCreate(ApiModel):
+    category: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)
+    ]
+    title: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+    ]
+    body: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+    ]
+    pinned: bool = False
 
 
 class QueueOut(ApiModel):

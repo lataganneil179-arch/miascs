@@ -14,7 +14,6 @@ from app.security import hash_password
 from app.serializers import clinic_date, clinic_today
 
 DEMO_PASSWORD = "Patient2026!"
-ADMIN_PASSWORD = "Admin2026!"
 
 
 def at(days: int, hour: int = 0, minute: int = 0) -> datetime:
@@ -85,17 +84,6 @@ def main() -> None:
         "password_hash": hash_password(DEMO_PASSWORD),
         "created_at": now,
     })
-    save_account(client, "adm_001", {
-        "patient_code": "MIA-STAFF-001",
-        "name": "Infirmary Administrator",
-        "email": "admin@montalban-infirmary.example",
-        "username": "admin",
-        "phone": "",
-        "role": "administrator",
-        "password_hash": hash_password(ADMIN_PASSWORD),
-        "created_at": now,
-    })
-
     # Patient-code sequence continues after the demo patient (MIA-2026-014).
     set_if_missing(client.collection("counters").document("patients-2026"), {"last": 14})
 
@@ -165,7 +153,6 @@ def main() -> None:
 
     print("Seed complete.")
     print(f"Patient login:  juan.santos / {DEMO_PASSWORD}")
-    print(f"Admin login:    admin / {ADMIN_PASSWORD}")
 
 
 if __name__ == "__main__":

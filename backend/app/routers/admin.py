@@ -1,53 +1,163 @@
-"""Administrator-only appointment and patient-account management."""
+"""Administrator authentication and staff dashboard APIs."""
 
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from google.api_core.exceptions import GoogleAPICallError
+from google.auth.exceptions import GoogleAuthError
+from google.cloud import firestore
 
-from ..accounts import email_ref, username_ref
+from ..accounts import count_patient_accounts, find_patient
+from ..config import get_settings
 from ..deps import CurrentUser, get_admin_user
 from ..firebase import db, query_equals
-from ..schemas import AdminAppointmentOut, AdminUserOut, UserStatusUpdate
-from ..serializers import to_iso
+from ..ratelimit import LoginThrottle
+from ..schemas import (
+    AdminAnnouncementCreate,
+    AdminAppointmentOut,
+    AdminAppointmentStatusUpdate,
+    AdminCertificateOut,
+    AdminCertificateStatusUpdate,
+    AdminDashboardOut,
+    AdminLoginRequest,
+    AdminLoginResponse,
+    AdminPatientOut,
+    AdminPatientStatusUpdate,
+    AdminQueueOut,
+    AnnouncementOut,
+)
+from ..security import create_token, hash_password, verify_password
+from ..serializers import clinic_today, to_iso
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 MAX_ADMIN_ROWS = 500
-MAX_DELETE_WRITES = 500
+_settings = get_settings()
+_throttle = LoginThrottle(window_seconds=_settings.login_window_seconds)
+_DUMMY_HASH = hash_password("not-a-real-password")
 
 
-def _admin_user_out(doc_id: str, data: dict[str, Any]) -> AdminUserOut:
-    return AdminUserOut(
-        id=doc_id,
-        patient_code=data.get("patient_code", ""),
-        name=data.get("name", ""),
-        username=data.get("username", ""),
-        email=data.get("email", ""),
-        phone=data.get("phone", ""),
-        role=data.get("role", "patient"),
-        is_active=data.get("is_active", True),
-        created_at=to_iso(data.get("created_at")),
+def _database_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Admin database unavailable. Check the Firebase service-account credentials.",
     )
 
 
-@router.get("/users", response_model=list[AdminUserOut])
-def list_users(_: CurrentUser = Depends(get_admin_user)) -> list[AdminUserOut]:
-    users = []
-    for snapshot in db().collection("patients").limit(MAX_ADMIN_ROWS).stream():
+def _admin_user_out(doc_id: str, data: dict[str, Any]) -> dict[str, str]:
+    return {
+        "id": doc_id,
+        "name": data.get("name", ""),
+        "email": data.get("email", ""),
+        "username": data.get("username", ""),
+    }
+
+
+@router.post("/auth/login", response_model=AdminLoginResponse)
+def admin_login(payload: AdminLoginRequest, request: Request) -> AdminLoginResponse:
+    identifier = payload.identifier.strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    account_key = f"admin-account:{identifier}"
+    ip_key = f"admin-ip:{client_ip}"
+    _throttle.ensure_allowed(account_key, _settings.login_max_attempts)
+    _throttle.ensure_allowed(ip_key, _settings.login_max_attempts * 4)
+
+    try:
+        snapshot = find_patient("email", identifier)
+        if snapshot is None:
+            snapshot = find_patient("username", identifier)
+    except (GoogleAPICallError, GoogleAuthError) as error:
+        raise _database_unavailable() from error
+
+    data = (snapshot.to_dict() or {}) if snapshot is not None else {}
+    password_ok = verify_password(
+        payload.password, data.get("password_hash") or _DUMMY_HASH
+    )
+    if snapshot is None or not password_ok or data.get("role", "patient") != "administrator":
+        _throttle.record_failure(account_key)
+        _throttle.record_failure(ip_key)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid administrator credentials",
+        )
+
+    if data.get("is_active", True) is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This administrator account is deactivated.",
+        )
+
+    _throttle.clear(account_key)
+    return AdminLoginResponse(
+        token=create_token(snapshot.id, "administrator"),
+        admin=_admin_user_out(snapshot.id, data),
+    )
+
+
+@router.get("/dashboard", response_model=AdminDashboardOut)
+def dashboard(_: CurrentUser = Depends(get_admin_user)) -> AdminDashboardOut:
+    client = db()
+    today = clinic_today()
+    total_patients = count_patient_accounts()
+    today_appointments = list(
+        query_equals("appointments", date_key=today)
+        .limit(MAX_ADMIN_ROWS)
+        .stream(retry=None, timeout=8)
+    )
+    pending_certificates = (
+        client.collection("certificate_requests")
+        .where("status", "==", "pending")
+        .count()
+        .get()[0][0]
+        .value
+    )
+    completed_today = sum(
+        1
+        for appointment in today_appointments
+        if (appointment.to_dict() or {}).get("status") == "completed"
+    )
+    return AdminDashboardOut(
+        total_patients=total_patients,
+        todays_appointments=len(today_appointments),
+        completed_today=completed_today,
+        pending_certificates=pending_certificates,
+        today_date=today,
+    )
+
+
+@router.get("/patients", response_model=list[AdminPatientOut])
+def list_patients(_: CurrentUser = Depends(get_admin_user)) -> list[AdminPatientOut]:
+    snapshots = db().collection("patients").limit(MAX_ADMIN_ROWS).stream(
+        retry=None, timeout=8
+    )
+    patients = []
+    for snapshot in snapshots:
         data = snapshot.to_dict() or {}
-        if data.get("role", "patient") == "patient":
-            users.append(_admin_user_out(snapshot.id, data))
-    users.sort(key=lambda user: user.created_at, reverse=True)
-    return users
+        if data.get("role", "patient") != "patient":
+            continue
+        patients.append(
+            AdminPatientOut(
+                id=snapshot.id,
+                patient_code=data.get("patient_code", ""),
+                name=data.get("name", ""),
+                username=data.get("username", ""),
+                email=data.get("email", ""),
+                phone=data.get("phone", ""),
+                is_active=data.get("is_active", True),
+                created_at=to_iso(data.get("created_at")),
+            )
+        )
+    patients.sort(key=lambda patient: patient.created_at, reverse=True)
+    return patients
 
 
-@router.patch("/users/{patient_id}", response_model=AdminUserOut)
-def set_user_status(
+@router.patch("/patients/{patient_id}", response_model=AdminPatientOut)
+def set_patient_status(
     patient_id: str,
-    payload: UserStatusUpdate,
+    payload: AdminPatientStatusUpdate,
     admin: CurrentUser = Depends(get_admin_user),
-) -> AdminUserOut:
+) -> AdminPatientOut:
     if patient_id == admin.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -57,8 +167,7 @@ def set_user_status(
     reference = db().collection("patients").document(patient_id)
     snapshot = reference.get()
     if not snapshot.exists:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
-
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found")
     data = snapshot.to_dict() or {}
     if data.get("role", "patient") != "patient":
         raise HTTPException(
@@ -72,70 +181,38 @@ def set_user_status(
             "updated_at": datetime.now(timezone.utc),
         }
     )
-    return _admin_user_out(
-        patient_id,
-        {**data, "is_active": payload.is_active},
+    return AdminPatientOut(
+        id=patient_id,
+        patient_code=data.get("patient_code", ""),
+        name=data.get("name", ""),
+        username=data.get("username", ""),
+        email=data.get("email", ""),
+        phone=data.get("phone", ""),
+        is_active=payload.is_active,
+        created_at=to_iso(data.get("created_at")),
     )
-
-
-@router.delete("/users/{patient_id}")
-def delete_user(
-    patient_id: str,
-    admin: CurrentUser = Depends(get_admin_user),
-) -> dict[str, bool]:
-    if patient_id == admin.id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="You cannot delete your own account",
-        )
-
-    client = db()
-    patient_ref = client.collection("patients").document(patient_id)
-    snapshot = patient_ref.get()
-    if not snapshot.exists:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
-
-    data = snapshot.to_dict() or {}
-    if data.get("role", "patient") != "patient":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only patient accounts can be deleted here",
-        )
-
-    reservation_refs = []
-    for reference in (email_ref(data.get("email", "")), username_ref(data.get("username", ""))):
-        reservation = reference.get()
-        if reservation.exists and (reservation.to_dict() or {}).get("patient_id") == patient_id:
-            reservation_refs.append(reference)
-
-    appointments = list(query_equals("appointments", patient_id=patient_id).stream())
-    write_count = 1 + len(reservation_refs) + len(appointments)
-    if write_count > MAX_DELETE_WRITES:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This account has too many appointment records to delete at once. Deactivate it instead.",
-        )
-
-    batch = client.batch()
-    batch.delete(patient_ref)
-    for reference in reservation_refs:
-        batch.delete(reference)
-    for appointment in appointments:
-        batch.delete(appointment.reference)
-    batch.commit()
-    return {"ok": True}
 
 
 @router.get("/appointments", response_model=list[AdminAppointmentOut])
-def list_all_appointments(_: CurrentUser = Depends(get_admin_user)) -> list[AdminAppointmentOut]:
+def list_appointments(_: CurrentUser = Depends(get_admin_user)) -> list[AdminAppointmentOut]:
     appointment_docs = list(
-        db().collection("appointments").limit(MAX_ADMIN_ROWS).stream()
+        db().collection("appointments")
+        .limit(MAX_ADMIN_ROWS)
+        .stream(retry=None, timeout=8)
     )
-    patient_ids = {doc.to_dict().get("patient_id", "") for doc in appointment_docs}
+    patient_ids = {
+        (doc.to_dict() or {}).get("patient_id", "")
+        for doc in appointment_docs
+        if (doc.to_dict() or {}).get("patient_id")
+    }
+    patient_refs = [
+        db().collection("patients").document(patient_id)
+        for patient_id in patient_ids
+    ]
     patient_docs = {
         snapshot.id: snapshot.to_dict() or {}
-        for snapshot in db().collection("patients").stream()
-        if snapshot.id in patient_ids
+        for snapshot in db().get_all(patient_refs, retry=None, timeout=8)
+        if snapshot.exists
     }
 
     items = []
@@ -147,7 +224,7 @@ def list_all_appointments(_: CurrentUser = Depends(get_admin_user)) -> list[Admi
             AdminAppointmentOut(
                 id=snapshot.id,
                 patient_id=patient_id,
-                patient_name=patient.get("name", "Unknown account"),
+                patient_name=patient.get("name", "Unknown patient"),
                 patient_code=patient.get("patient_code", ""),
                 doctor_name=data.get("doctor_name", ""),
                 department=data.get("department", ""),
@@ -159,3 +236,215 @@ def list_all_appointments(_: CurrentUser = Depends(get_admin_user)) -> list[Admi
         )
     items.sort(key=lambda appointment: (appointment.date, appointment.time))
     return items
+
+
+@router.patch("/appointments/{appointment_id}", response_model=AdminAppointmentOut)
+def update_appointment_status(
+    appointment_id: str,
+    payload: AdminAppointmentStatusUpdate,
+    _: CurrentUser = Depends(get_admin_user),
+) -> AdminAppointmentOut:
+    reference = db().collection("appointments").document(appointment_id)
+    snapshot = reference.get()
+    if not snapshot.exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+
+    data = snapshot.to_dict() or {}
+    current_status = data.get("status", "confirmed")
+    if current_status != "confirmed" and current_status != payload.status:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only confirmed appointments can be updated",
+        )
+    if current_status != payload.status:
+        reference.update(
+            {
+                "status": payload.status,
+                "updated_at": datetime.now(timezone.utc),
+            }
+        )
+
+    patient_id = data.get("patient_id", "")
+    patient_snapshot = db().collection("patients").document(patient_id).get()
+    patient = patient_snapshot.to_dict() if patient_snapshot.exists else {}
+    return AdminAppointmentOut(
+        id=appointment_id,
+        patient_id=patient_id,
+        patient_name=(patient or {}).get("name", "Unknown patient"),
+        patient_code=(patient or {}).get("patient_code", ""),
+        doctor_name=data.get("doctor_name", ""),
+        department=data.get("department", ""),
+        date=to_iso(data.get("date")),
+        time=data.get("time", ""),
+        status=payload.status,
+        queue_number=data.get("queue_number"),
+    )
+
+
+def _queue_out(doc_id: str, data: dict[str, Any]) -> AdminQueueOut:
+    return AdminQueueOut(
+        id=doc_id,
+        department=data.get("department", "General Medicine"),
+        now_serving=int(data.get("now_serving", 0)),
+        last_issued=int(data.get("last_issued", 0)),
+        avg_service_minutes=int(data.get("avg_service_minutes", 7)),
+        is_live=bool(data.get("is_live", True)),
+    )
+
+
+@router.get("/queues", response_model=list[AdminQueueOut])
+def list_queues(_: CurrentUser = Depends(get_admin_user)) -> list[AdminQueueOut]:
+    snapshots = db().collection("queues").limit(MAX_ADMIN_ROWS).stream(
+        retry=None, timeout=8
+    )
+    queues = [
+        _queue_out(snapshot.id, snapshot.to_dict() or {})
+        for snapshot in snapshots
+    ]
+    queues.sort(key=lambda queue: queue.department.lower())
+    return queues
+
+
+@firestore.transactional
+def _advance_queue(transaction: Any, reference: Any) -> dict[str, Any]:
+    snapshot = reference.get(transaction=transaction)
+    if not snapshot.exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Queue not found")
+    data = snapshot.to_dict() or {}
+    now_serving = int(data.get("now_serving", 0))
+    last_issued = int(data.get("last_issued", 0))
+    if now_serving >= last_issued:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="There are no waiting patients in this queue",
+        )
+    updated = {
+        **data,
+        "now_serving": now_serving + 1,
+        "updated_at": datetime.now(timezone.utc),
+    }
+    transaction.update(
+        reference,
+        {
+            "now_serving": updated["now_serving"],
+            "updated_at": updated["updated_at"],
+        },
+    )
+    return updated
+
+
+@router.post("/queues/{queue_id}/next", response_model=AdminQueueOut)
+def call_next_patient(
+    queue_id: str, _: CurrentUser = Depends(get_admin_user)
+) -> AdminQueueOut:
+    reference = db().collection("queues").document(queue_id)
+    updated = _advance_queue(db().transaction(), reference)
+    return _queue_out(queue_id, updated)
+
+
+@router.get("/certificate-requests", response_model=list[AdminCertificateOut])
+def list_certificate_requests(
+    _: CurrentUser = Depends(get_admin_user),
+) -> list[AdminCertificateOut]:
+    snapshots = list(
+        db().collection("certificate_requests")
+        .limit(MAX_ADMIN_ROWS)
+        .stream(retry=None, timeout=8)
+    )
+    patient_ids = {
+        data["patient_id"]
+        for snapshot in snapshots
+        if (data := snapshot.to_dict() or {}).get("patient_id")
+    }
+    patient_refs = [
+        db().collection("patients").document(patient_id)
+        for patient_id in patient_ids
+    ]
+    patients = {
+        snapshot.id: snapshot.to_dict() or {}
+        for snapshot in db().get_all(patient_refs, retry=None, timeout=8)
+        if snapshot.exists
+    }
+    items = []
+    for snapshot in snapshots:
+        data = snapshot.to_dict() or {}
+        patient = patients.get(data.get("patient_id", ""), {})
+        items.append(
+            AdminCertificateOut(
+                id=snapshot.id,
+                patient_id=data.get("patient_id", ""),
+                patient_name=patient.get("name", "Unknown patient"),
+                patient_code=patient.get("patient_code", ""),
+                certificate_type=data.get("certificate_type", data.get("type", "Certificate")),
+                requested_at=to_iso(data.get("requested_at") or data.get("created_at")),
+                status=data.get("status", "pending"),
+            )
+        )
+    items.sort(key=lambda item: item.requested_at, reverse=True)
+    return items
+
+
+@router.patch("/certificate-requests/{request_id}", response_model=AdminCertificateOut)
+def update_certificate_status(
+    request_id: str,
+    payload: AdminCertificateStatusUpdate,
+    _: CurrentUser = Depends(get_admin_user),
+) -> AdminCertificateOut:
+    reference = db().collection("certificate_requests").document(request_id)
+    snapshot = reference.get()
+    if not snapshot.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Certificate request not found",
+        )
+    data = snapshot.to_dict() or {}
+    if data.get("status", "pending") != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only pending certificate requests can be updated",
+        )
+    reference.update(
+        {
+            "status": payload.status,
+            "reviewed_at": datetime.now(timezone.utc),
+        }
+    )
+    patient_id = data.get("patient_id", "")
+    patient_snapshot = db().collection("patients").document(patient_id).get()
+    patient = patient_snapshot.to_dict() if patient_snapshot.exists else {}
+    return AdminCertificateOut(
+        id=request_id,
+        patient_id=patient_id,
+        patient_name=(patient or {}).get("name", "Unknown patient"),
+        patient_code=(patient or {}).get("patient_code", ""),
+        certificate_type=data.get("certificate_type", data.get("type", "Certificate")),
+        requested_at=to_iso(data.get("requested_at") or data.get("created_at")),
+        status=payload.status,
+    )
+
+
+@router.post("/announcements", response_model=AnnouncementOut, status_code=201)
+def create_announcement(
+    payload: AdminAnnouncementCreate,
+    admin: CurrentUser = Depends(get_admin_user),
+) -> AnnouncementOut:
+    now = datetime.now(timezone.utc)
+    reference = db().collection("announcements").document()
+    reference.set(
+        {
+            "category": payload.category,
+            "title": payload.title,
+            "body": payload.body,
+            "pinned": payload.pinned,
+            "published_at": now,
+            "created_by": admin.id,
+        }
+    )
+    return AnnouncementOut(
+        id=reference.id,
+        category=payload.category,
+        title=payload.title,
+        body=payload.body,
+        published_at=to_iso(now),
+        pinned=payload.pinned,
+    )

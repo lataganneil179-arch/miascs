@@ -38,9 +38,20 @@ def username_ref(username: str) -> Any:
 
 def find_patient(field: str, value: str) -> DocumentSnapshot | None:
     """Look up a single patient document by field."""
-    for snapshot in query_equals("patients", **{field: value}).limit(1).stream():
+    for snapshot in query_equals("patients", **{field: value}).limit(1).stream(
+        retry=None,
+        timeout=5,
+    ):
         return snapshot
     return None
+
+
+def count_patient_accounts() -> int:
+    """Count patient accounts without including administrator records."""
+    collection = db().collection("patients")
+    total_accounts = collection.count().get()[0][0].value
+    administrators = query_equals("patients", role="administrator").count().get()[0][0].value
+    return int(total_accounts - administrators)
 
 
 @firestore.transactional
@@ -86,7 +97,7 @@ def register_patient(
     # First registration of the year with no counter yet: start after existing patients.
     start = 0
     if not counter_ref.get().exists:
-        start = int(db().collection("patients").count().get()[0][0].value)
+        start = count_patient_accounts()
 
     patient_ref = db().collection("patients").document()
     record = {

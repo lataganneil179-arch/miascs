@@ -2,6 +2,20 @@
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
+## API configuration
+
+The MIASCS frontend uses `http://127.0.0.1:8000` during Vite development by default. In production, it uses the same origin as the frontend unless `VITE_API_URL` is set at build time to the API's origin (for example, `https://api.example.com`). When the frontend and API use different origins, add the frontend origin to the backend's `CORS_ORIGINS`.
+
+Run the frontend through a web server; opening `index.html` as a `file://` URL cannot call the API.
+
+## Staff admin portal
+
+The staff dashboard is a separate page at `/admin.html`; it does not add an admin option to the patient login. Start the frontend with `npm run dev`, then open `http://localhost:5173/admin.html`.
+
+There is no default admin password. If no administrator account already exists, first configure a valid Firebase service account, then run `python create_admin.py` from the `backend` folder. This prompts for the new admin details and stores a password hash in Firestore. Keep Firebase credentials and `.env` files out of source control.
+
+The dashboard supports admin sign-in, appointment review, patient access activation, live queue advancement, certificate-request review, announcement publishing, and appointment CSV export. Signed-in patients can submit certificate requests from the patient portal; staff can approve or reject them in the admin dashboard.
+
 Currently, two official plugins are available:
 
 - [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)

@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from google.cloud import firestore
 
 from ..deps import CurrentUser, ensure_owner, get_current_user
@@ -26,7 +26,6 @@ from ..serializers import (
 router = APIRouter(prefix="/api/appointments", tags=["appointments"])
 
 COLLECTION = "appointments"
-MAX_ADMIN_LIST = 500
 
 
 def _bad_request(detail: str) -> HTTPException:
@@ -144,22 +143,8 @@ def _reschedule_txn(
 
 
 @router.get("", response_model=list[AppointmentOut])
-def list_appointments(
-    patient_id: str | None = Query(default=None, alias="patientId"),
-    include_all: bool = Query(default=False, alias="all"),
-    user: CurrentUser = Depends(get_current_user),
-) -> list[AppointmentOut]:
-    if include_all:
-        if user.role != "administrator":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access required"
-            )
-        snapshot = db().collection(COLLECTION).limit(MAX_ADMIN_LIST).stream()
-    else:
-        if patient_id:
-            ensure_owner(user, patient_id)
-        snapshot = query_equals(COLLECTION, patient_id=patient_id or user.id).stream()
-
+def list_appointments(user: CurrentUser = Depends(get_current_user)) -> list[AppointmentOut]:
+    snapshot = query_equals(COLLECTION, patient_id=user.id).stream()
     items = [appointment_out(doc.id, doc.to_dict() or {}) for doc in snapshot]
     items.sort(key=lambda item: (item.date, item.time))
     return items

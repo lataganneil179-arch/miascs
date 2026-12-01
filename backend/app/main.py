@@ -36,10 +36,10 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(admin.router)
 app.include_router(patients.router)
 app.include_router(appointments.router)
 app.include_router(content.router)
-app.include_router(admin.router)
 
 
 @app.get("/api/health", tags=["health"])

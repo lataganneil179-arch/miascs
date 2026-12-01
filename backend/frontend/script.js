@@ -9,7 +9,15 @@
 // 1. CONFIGURATION
 // ==========================================
 
-const API_URL = "http://127.0.0.1:8000";
+const viteEnv = import.meta.env || {};
+const configuredApiUrl = viteEnv.VITE_API_URL?.trim();
+const API_URL = (
+    configuredApiUrl || (
+        viteEnv.DEV || ["localhost", "127.0.0.1"].includes(location.hostname)
+            ? "http://127.0.0.1:8000"
+            : ""
+    )
+).replace(/\/+$/, "");
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -65,19 +73,18 @@ const S = [
     'register',
     'home',
     'appointments',
-    'profile',
-    'admin'
+    'certificates',
+    'profile'
 ];
 
 const show = n => {
-    if (!S.includes(n) || (n === 'admin' && !authToken)) n = 'login';
+    if (!S.includes(n)) n = 'login';
 
     S.forEach(s => {
         $('#' + s).hidden = s !== n;
     });
 
-    $('#nav').hidden = !['home', 'appointments', 'profile'].includes(n);
-    document.body.classList.toggle('admin-mode', n === 'admin');
+    $('#nav').hidden = !['home', 'appointments', 'certificates', 'profile'].includes(n);
 
     $$('#nav button').forEach(b => {
         b.classList.toggle('on', b.dataset.go === n);
@@ -99,10 +106,9 @@ addEventListener('hashchange', () => {
 // ==========================================
 
 let appointments = [];
+let certificateRequests = [];
 let tab = 'up';
 let doctorsLoaded = false;
-let adminUsers = [];
-let adminAppointments = [];
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
     '&': '&amp;',
@@ -120,149 +126,23 @@ const errorMessage = (result, fallback) => {
     return fallback;
 };
 
-async function adminRequest(path, options = {}) {
-    const headers = {
-        'Accept': 'application/json',
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(options.headers || {}),
-        'Authorization': `Bearer ${authToken}`
-    };
-    const response = await fetch(`${API_URL}${path}`, { ...options, headers });
-    const result = await response.json();
+async function readApiResponse(response, fallback) {
+    const body = await response.text();
+    let result;
+
+    try {
+        result = body ? JSON.parse(body) : {};
+    } catch {
+        throw new Error(
+            `${fallback} Server returned a non-JSON response (HTTP ${response.status}).`
+        );
+    }
 
     if (!response.ok) {
-        throw new Error(errorMessage(result, 'Admin request failed.'));
+        throw new Error(errorMessage(result, fallback));
     }
 
     return result;
-}
-
-function showAdminMessage(message, isError = false) {
-    const element = $('#adminMessage');
-    element.textContent = message;
-    element.classList.toggle('error', isError);
-    element.hidden = !message;
-}
-
-function showAdminPanel(panel) {
-    const panels = {
-        overview: ['adminOverview', 'Overview'],
-        appointments: ['adminAppointments', 'Appointments'],
-        users: ['adminUsers', 'Patient accounts']
-    };
-    const selected = panels[panel] ? panel : 'overview';
-
-    Object.entries(panels).forEach(([key, [id]]) => {
-        $('#' + id).hidden = key !== selected;
-    });
-    $('#adminTitle').textContent = panels[selected][1];
-    $$('#admin .admin-sidebar [data-admin-panel]').forEach(button => {
-        button.classList.toggle('active', button.dataset.adminPanel === selected);
-    });
-}
-
-function renderAdminAppointments() {
-    const search = $('#appointmentSearch').value.trim().toLowerCase();
-    const status = $('#appointmentStatusFilter').value;
-    const filtered = adminAppointments.filter(appointment => {
-        const matchesStatus = status === 'all' || appointment.status === status;
-        const searchable = [
-            appointment.patientName,
-            appointment.patientCode,
-            appointment.doctorName,
-            appointment.department
-        ].join(' ').toLowerCase();
-        return matchesStatus && searchable.includes(search);
-    });
-
-    $('#adminAppointmentRows').innerHTML = filtered.length
-        ? filtered.map(appointment => `
-            <tr>
-                <td><strong>${escapeHtml(appointment.patientName)}</strong><small>${escapeHtml(appointment.patientCode || appointment.patientId)}</small></td>
-                <td>${escapeHtml(appointment.doctorName)}</td>
-                <td>${escapeHtml(appointment.department)}</td>
-                <td>${escapeHtml(appointment.date.slice(0, 10))}<small>${escapeHtml(appointment.time)}</small></td>
-                <td><span class="admin-status ${escapeHtml(appointment.status)}">${escapeHtml(appointment.status)}</span></td>
-                <td>${appointment.status === 'confirmed'
-                    ? `<div class="admin-actions"><button class="danger" type="button" data-admin-cancel-appointment="${escapeHtml(appointment.id)}">Cancel</button></div>`
-                    : '—'}</td>
-            </tr>
-        `).join('')
-        : '<tr><td class="admin-empty" colspan="6">No matching appointments.</td></tr>';
-}
-
-function renderAdminUsers() {
-    const search = $('#userSearch').value.trim().toLowerCase();
-    const status = $('#userStatusFilter').value;
-    const filtered = adminUsers.filter(user => {
-        const matchesStatus = status === 'all'
-            || (status === 'active' ? user.isActive : !user.isActive);
-        const searchable = [
-            user.name,
-            user.username,
-            user.email,
-            user.patientCode
-        ].join(' ').toLowerCase();
-        return matchesStatus && searchable.includes(search);
-    });
-
-    $('#adminUserRows').innerHTML = filtered.length
-        ? filtered.map(user => `
-            <tr>
-                <td><strong>${escapeHtml(user.name)}</strong><small>${escapeHtml(user.email)}</small></td>
-                <td>${escapeHtml(user.username)}</td>
-                <td>${escapeHtml(user.phone || '—')}</td>
-                <td>${escapeHtml(user.patientCode || '—')}</td>
-                <td><span class="admin-status ${user.isActive ? '' : 'inactive'}">${user.isActive ? 'Active' : 'Deactivated'}</span></td>
-                <td><div class="admin-actions">
-                    <button type="button" data-admin-user-toggle="${escapeHtml(user.id)}">${user.isActive ? 'Deactivate' : 'Reactivate'}</button>
-                    <button class="danger" type="button" data-admin-user-delete="${escapeHtml(user.id)}">Delete</button>
-                </div></td>
-            </tr>
-        `).join('')
-        : '<tr><td class="admin-empty" colspan="6">No matching patient accounts.</td></tr>';
-}
-
-function renderAdminDashboard() {
-    const confirmedCount = adminAppointments.filter(item => item.status === 'confirmed').length;
-    const inactiveCount = adminUsers.filter(user => !user.isActive).length;
-
-    $('#adminAppointmentCount').textContent = adminAppointments.length;
-    $('#adminUpcomingCount').textContent = confirmedCount;
-    $('#adminPatientCount').textContent = adminUsers.length;
-    $('#adminInactiveCount').textContent = inactiveCount;
-
-    const recent = [...adminAppointments]
-        .sort((left, right) =>
-            `${right.date}${right.time}`.localeCompare(`${left.date}${left.time}`)
-        )
-        .slice(0, 5);
-    $('#adminRecentRows').innerHTML = recent.length
-        ? recent.map(appointment => `
-            <tr>
-                <td><strong>${escapeHtml(appointment.patientName)}</strong><small>${escapeHtml(appointment.patientCode || appointment.patientId)}</small></td>
-                <td>${escapeHtml(appointment.doctorName)}</td>
-                <td>${escapeHtml(appointment.department)}</td>
-                <td>${escapeHtml(appointment.date.slice(0, 10))}</td>
-                <td><span class="admin-status ${escapeHtml(appointment.status)}">${escapeHtml(appointment.status)}</span></td>
-            </tr>
-        `).join('')
-        : '<tr><td class="admin-empty" colspan="5">No bookings yet.</td></tr>';
-
-    renderAdminAppointments();
-    renderAdminUsers();
-}
-
-async function loadAdminDashboard() {
-    showAdminMessage('Loading dashboard data…');
-    const [appointmentsResult, usersResult] = await Promise.all([
-        adminRequest('/api/admin/appointments'),
-        adminRequest('/api/admin/users')
-    ]);
-    adminAppointments = appointmentsResult;
-    adminUsers = usersResult;
-    renderAdminDashboard();
-    showAdminMessage('');
 }
 
 // ==========================================
@@ -333,6 +213,30 @@ async function loadAppointments() {
 
     appointments = result;
     renderList();
+}
+
+function renderCertificateRequests() {
+    const container = $('#myCertificateRequests');
+    container.innerHTML = certificateRequests.length
+        ? certificateRequests.map(request => `
+            <div class="certificate-row">
+                <div><b>${escapeHtml(request.certificateType)}</b><small>${escapeHtml(request.requestedAt.slice(0, 10))}</small></div>
+                <span class="st ${request.status === 'rejected' ? 'x' : ''}">${escapeHtml(request.status)}</span>
+            </div>
+        `).join('')
+        : '<p class="empty">You have not submitted any certificate requests.</p>';
+}
+
+async function loadCertificateRequests() {
+    const response = await fetch(`${API_URL}/api/certificate-requests`, {
+        headers: {
+            'Authorization': `Bearer ${authToken}`,
+            'Accept': 'application/json'
+        }
+    });
+    const result = await readApiResponse(response, 'Unable to load certificate requests.');
+    certificateRequests = result;
+    renderCertificateRequests();
 }
 
 // ==========================================
@@ -516,73 +420,6 @@ async function cancelAppointment(appointmentId) {
 
 document.addEventListener('click', e => {
 
-    const adminPanel = e.target.closest('[data-admin-panel]');
-    if (adminPanel) {
-        showAdminPanel(adminPanel.dataset.adminPanel);
-        return;
-    }
-
-    const toggleUser = e.target.closest('[data-admin-user-toggle]');
-    if (toggleUser) {
-        const user = adminUsers.find(item => item.id === toggleUser.dataset.adminUserToggle);
-        if (!user || (user.isActive && !confirm(`Deactivate ${user.username || user.name}'s account?`))) {
-            return;
-        }
-        adminRequest(`/api/admin/users/${encodeURIComponent(user.id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ isActive: !user.isActive })
-        }).then(updated => {
-            adminUsers = adminUsers.map(item => item.id === updated.id ? updated : item);
-            renderAdminDashboard();
-            toast(updated.isActive ? 'Account reactivated.' : 'Account deactivated.');
-        }).catch(error => {
-            console.error('Account status update error:', error);
-            showAdminMessage(error.message || 'Unable to update account status.', true);
-        });
-        return;
-    }
-
-    const deleteUser = e.target.closest('[data-admin-user-delete]');
-    if (deleteUser) {
-        const user = adminUsers.find(item => item.id === deleteUser.dataset.adminUserDelete);
-        if (!user || !confirm(
-            `Permanently delete ${user.username || user.name} and all of their appointment records? This cannot be undone.`
-        )) {
-            return;
-        }
-        adminRequest(`/api/admin/users/${encodeURIComponent(user.id)}`, {
-            method: 'DELETE'
-        }).then(() => {
-            adminUsers = adminUsers.filter(item => item.id !== user.id);
-            adminAppointments = adminAppointments.filter(item => item.patientId !== user.id);
-            renderAdminDashboard();
-            toast('Account and appointment records deleted.');
-        }).catch(error => {
-            console.error('Account deletion error:', error);
-            showAdminMessage(error.message || 'Unable to delete account.', true);
-        });
-        return;
-    }
-
-    const cancelAppointmentButton = e.target.closest('[data-admin-cancel-appointment]');
-    if (cancelAppointmentButton) {
-        const appointmentId = cancelAppointmentButton.dataset.adminCancelAppointment;
-        if (!confirm('Cancel this appointment?')) return;
-        adminRequest(`/api/appointments/${encodeURIComponent(appointmentId)}/cancel`, {
-            method: 'POST'
-        }).then(updated => {
-            adminAppointments = adminAppointments.map(item =>
-                item.id === updated.id ? { ...item, status: updated.status } : item
-            );
-            renderAdminDashboard();
-            toast('Appointment canceled.');
-        }).catch(error => {
-            console.error('Appointment cancellation error:', error);
-            showAdminMessage(error.message || 'Unable to cancel appointment.', true);
-        });
-        return;
-    }
-
     const book = e.target.closest('[data-book]');
 
     if (book) {
@@ -625,31 +462,6 @@ document.addEventListener('click', e => {
     }
 });
 
-$('#adminRefresh').addEventListener('click', () => {
-    loadAdminDashboard().catch(error => {
-        console.error('Admin dashboard refresh error:', error);
-        showAdminMessage(error.message || 'Unable to refresh dashboard.', true);
-    });
-});
-
-$('#appointmentSearch').addEventListener('input', renderAdminAppointments);
-$('#appointmentStatusFilter').addEventListener('change', renderAdminAppointments);
-$('#userSearch').addEventListener('input', renderAdminUsers);
-$('#userStatusFilter').addEventListener('change', renderAdminUsers);
-
-$('#adminLogout').addEventListener('click', () => {
-    authToken = null;
-    adminUsers = [];
-    adminAppointments = [];
-    showAdminMessage('');
-    $('#pw').value = '';
-    $$('#role button').forEach((button, index) => {
-        button.classList.toggle('on', index === 0);
-    });
-    go('login');
-    toast('You have been logged out.');
-});
-
 // ==========================================
 // 9. APPOINTMENT TABS
 // ==========================================
@@ -669,21 +481,7 @@ $('#tabs').addEventListener('click', e => {
 });
 
 // ==========================================
-// 10. PATIENT / ADMIN ROLE SELECTOR
-// ==========================================
-
-$('#role').addEventListener('click', e => {
-    const b = e.target.closest('button');
-
-    if (!b) return;
-
-    $$('#role button').forEach(x => {
-        x.classList.toggle('on', x === b);
-    });
-});
-
-// ==========================================
-// 11. SHOW / HIDE PASSWORD
+// 10. SHOW / HIDE PASSWORD
 // ==========================================
 
 $('#show').onclick = () => {
@@ -697,12 +495,17 @@ $('#show').onclick = () => {
 };
 
 // ==========================================
-// 12. PATIENT REGISTRATION - FIREBASE
+// 11. PATIENT REGISTRATION
 // ==========================================
 
 $('#registerForm').addEventListener('submit', async e => {
 
     e.preventDefault();
+
+    if (location.protocol === 'file:') {
+        toast('Open MIASCS from its local web server, not from a file URL.');
+        return;
+    }
 
     const form = e.currentTarget;
 
@@ -758,13 +561,7 @@ $('#registerForm').addEventListener('submit', async e => {
             }
         );
 
-        const result = await response.json();
-
-        if (!response.ok) {
-            throw new Error(
-                result.detail || 'Registration failed.'
-            );
-        }
+        await readApiResponse(response, 'Registration failed.');
 
         // Successful registration
         toast('Account created successfully!');
@@ -784,7 +581,11 @@ $('#registerForm').addEventListener('submit', async e => {
 
         console.error('Registration error:', error);
 
-        toast(error.message || 'Unable to connect to server.');
+        toast(
+            error instanceof TypeError
+                ? 'Unable to reach the server. Check that the backend is running and VITE_API_URL is configured.'
+                : error.message || 'Registration failed.'
+        );
 
     } finally {
 
@@ -800,17 +601,21 @@ $('#regConfirm').addEventListener('input', () => {
 });
 
 // ==========================================
-// 13. PATIENT LOGIN
+// 12. PATIENT LOGIN
 // ==========================================
 
 $('#loginBtn').onclick = async () => {
 
     const identifier = $('#u').value.trim();
     const password = $('#pw').value;
-    const role = $('#role button.on').textContent.trim().toLowerCase();
 
     if (!identifier || !password) {
         toast('Please enter your username and password.');
+        return;
+    }
+
+    if (location.protocol === 'file:') {
+        toast('Open MIASCS from its local web server, not from a file URL.');
         return;
     }
 
@@ -831,33 +636,13 @@ $('#loginBtn').onclick = async () => {
                     'Accept': 'application/json'
                 },
 
-                body: JSON.stringify({ identifier, password, role })
+                body: JSON.stringify({ identifier, password })
             }
         );
 
-        const result = await response.json();
-
-        if (!response.ok) {
-            throw new Error(
-                result.detail || 'Invalid login credentials.'
-            );
-        }
+        const result = await readApiResponse(response, 'Invalid login credentials.');
 
         authToken = result.token;
-        if (result.role === 'administrator') {
-            adminUsers = [];
-            adminAppointments = [];
-            showAdminPanel('overview');
-            go('admin');
-            toast('Administrator login successful.');
-            try {
-                await loadAdminDashboard();
-            } catch (error) {
-                console.error('Admin dashboard loading error:', error);
-                showAdminMessage(error.message || 'Unable to load admin dashboard.', true);
-            }
-            return;
-        }
 
         appointments = [];
         renderList();
@@ -881,12 +666,22 @@ $('#loginBtn').onclick = async () => {
             console.error('Appointment loading error:', error);
             toast(error.message || 'Unable to load appointments.');
         }
+        try {
+            await loadCertificateRequests();
+        } catch (error) {
+            console.error('Certificate request loading error:', error);
+            toast(error.message || 'Unable to load certificate requests.');
+        }
 
     } catch (error) {
 
         console.error('Login error:', error);
 
-        toast(error.message || 'Unable to log in.');
+        toast(
+            error instanceof TypeError
+                ? 'Unable to reach the server. Check that the backend is running and VITE_API_URL is configured.'
+                : error.message || 'Unable to log in.'
+        );
 
     } finally {
 
@@ -896,13 +691,14 @@ $('#loginBtn').onclick = async () => {
 };
 
 // ==========================================
-// 14. LOGOUT
+// 13. LOGOUT
 // ==========================================
 
 $('#logout').onclick = () => {
 
     authToken = null;
     appointments = [];
+    certificateRequests = [];
     renderList();
     $('#bookingForm').hidden = true;
 
@@ -912,6 +708,43 @@ $('#logout').onclick = () => {
 
     toast('You have been logged out.');
 };
+
+$('#certificateForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+
+    const submitButton = form.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    submitButton.textContent = 'Submitting…';
+    try {
+        const response = await fetch(`${API_URL}/api/certificate-requests`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${authToken}`,
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify({
+                certificateType: $('#certificateType').value
+            })
+        });
+        await readApiResponse(response, 'Unable to submit your certificate request.');
+        form.reset();
+        await loadCertificateRequests();
+        toast('Certificate request submitted.');
+    } catch (error) {
+        console.error('Certificate request submission error:', error);
+        toast(
+            error instanceof TypeError
+                ? 'Unable to reach the server. Check that the backend is running and VITE_API_URL is configured.'
+                : error.message || 'Unable to submit your certificate request.'
+        );
+    } finally {
+        submitButton.disabled = false;
+        submitButton.textContent = 'Submit Request';
+    }
+});
 
 // ==========================================
 // 15. APPOINTMENT REMINDERS

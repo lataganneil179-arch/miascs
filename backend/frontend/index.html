@@ -34,10 +34,6 @@
 
   <p class="sub">Log in to book your visit and stay connected to Montalban Infirmary.</p>
 
-  <span class="lbl">Sign in as</span>
-
-  <div class="seg" id="role"><button class="on">Patient</button><button>Administrator</button></div>
-
   <label class="lbl" for="u">Email or Username</label>
 
   <input class="inp" id="u" placeholder="Enter email or username" autocomplete="username">
@@ -85,7 +81,7 @@
     <button class="btn" type="submit">Create Patient Account</button>
   </form>
   <p class="center">Already have an account? <a href="#login" data-go="login">Log in</a></p>
-  <div class="note"><b>Privacy reminder</b><span>For this front-end demonstration, registration is not sent to a real hospital database. Do not enter real sensitive information.</span></div>
+  <div class="note"><b>Privacy reminder</b><span>Use your own account and keep your sign-in details private. Only provide information requested by the infirmary.</span></div>
 </section>
 
 <section id="home" class="screen" hidden>
@@ -116,7 +112,7 @@
 
     <button data-book><span class="ic"><i data-i="cal"></i></span>Book Appointment</button>
 
-    <button data-t="Certificate request form opens here"><span class="ic"><i data-i="file"></i></span>Request Certificate</button>
+    <button data-go="certificates"><span class="ic"><i data-i="file"></i></span>Request Certificate</button>
 
     <button data-t="Your health records open here"><span class="ic"><i data-i="plus"></i></span>View Health Records</button>
 
@@ -134,6 +130,25 @@
 
 </section>
 
+
+<section id="certificates" class="screen" hidden>
+  <div class="top"><button class="ib pl" data-go="home" aria-label="Back to home">←</button><h2>Certificate Requests</h2><button class="ib" data-go="profile" data-account-initials>JS</button></div>
+  <p class="eyebrow">PATIENT SERVICES</p>
+  <h1>Request a certificate.</h1>
+  <p class="sub">Choose the document you need. The infirmary team will review your request.</p>
+  <form id="certificateForm" class="card">
+    <label class="lbl" for="certificateType">Certificate type</label>
+    <select class="inp" id="certificateType" name="certificateType" required>
+      <option value="">Select a certificate</option>
+      <option value="Medical Certificate">Medical Certificate</option>
+      <option value="Fit-to-work">Fit-to-work</option>
+      <option value="Medical Abstract">Medical Abstract</option>
+    </select>
+    <button class="btn" type="submit">Submit Request</button>
+  </form>
+  <div class="sh"><h3>My requests</h3><small>Check the review status of your certificates.</small></div>
+  <div id="myCertificateRequests" class="card"><p class="empty">Loading your requests…</p></div>
+</section>
 
 
 <section id="appointments" class="screen" hidden>
@@ -191,104 +206,13 @@
 
 </section>
 
-<section id="admin" class="screen admin-screen" hidden>
-  <div class="admin-layout">
-    <aside class="admin-sidebar">
-      <div class="admin-brand">
-        <b><i data-i="plus"></i></b>
-        <span>MIASCS<small>ADMIN CONSOLE</small></span>
-      </div>
-      <p class="admin-nav-label">WORKSPACE</p>
-      <button class="active" type="button" data-admin-panel="overview">Overview</button>
-      <button type="button" data-admin-panel="appointments">Appointments</button>
-      <button type="button" data-admin-panel="users">Patient accounts</button>
-      <button id="adminLogout" type="button">Log out</button>
-    </aside>
-
-    <main class="admin-main">
-      <header class="admin-header">
-        <div>
-          <p class="admin-eyebrow">MONTALBAN INFIRMARY / ADMIN</p>
-          <h1 id="adminTitle">Overview</h1>
-        </div>
-        <button id="adminRefresh" class="admin-refresh" type="button">Refresh data</button>
-      </header>
-      <p id="adminMessage" class="admin-message" role="status" hidden></p>
-
-      <section id="adminOverview" class="admin-panel">
-        <div class="admin-stats">
-          <article class="admin-stat"><span>Total appointments</span><b id="adminAppointmentCount">0</b></article>
-          <article class="admin-stat"><span>Confirmed bookings</span><b id="adminUpcomingCount">0</b></article>
-          <article class="admin-stat"><span>Patient accounts</span><b id="adminPatientCount">0</b></article>
-          <article class="admin-stat"><span>Deactivated accounts</span><b id="adminInactiveCount">0</b></article>
-        </div>
-        <section class="admin-card">
-          <div class="admin-card-heading">
-            <div><h2>Recent appointments</h2><p>Latest bookings across the clinic</p></div>
-            <button type="button" data-admin-panel="appointments">View all</button>
-          </div>
-          <div class="admin-table-wrap">
-            <table class="admin-table">
-              <thead><tr><th>Patient</th><th>Doctor</th><th>Department</th><th>Date</th><th>Status</th></tr></thead>
-              <tbody id="adminRecentRows"></tbody>
-            </table>
-          </div>
-        </section>
-      </section>
-
-      <section id="adminAppointments" class="admin-panel" hidden>
-        <section class="admin-card">
-          <div class="admin-card-heading">
-            <div><h2>Appointment management</h2><p>Review and cancel patient bookings</p></div>
-            <div class="admin-filters">
-              <input id="appointmentSearch" type="search" placeholder="Search patient or doctor" aria-label="Search appointments">
-              <select id="appointmentStatusFilter" aria-label="Filter appointments">
-                <option value="all">All statuses</option>
-                <option value="confirmed">Confirmed</option>
-                <option value="completed">Completed</option>
-                <option value="cancelled">Canceled</option>
-              </select>
-            </div>
-          </div>
-          <div class="admin-table-wrap">
-            <table class="admin-table">
-              <thead><tr><th>Patient</th><th>Doctor</th><th>Department</th><th>Date &amp; time</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody id="adminAppointmentRows"></tbody>
-            </table>
-          </div>
-        </section>
-      </section>
-
-      <section id="adminUsers" class="admin-panel" hidden>
-        <section class="admin-card">
-          <div class="admin-card-heading">
-            <div><h2>Patient accounts</h2><p>Search, deactivate, reactivate, or remove accounts</p></div>
-            <div class="admin-filters">
-              <input id="userSearch" type="search" placeholder="Search name, username, or email" aria-label="Search patient accounts">
-              <select id="userStatusFilter" aria-label="Filter patient accounts">
-                <option value="all">All accounts</option>
-                <option value="active">Active</option>
-                <option value="inactive">Deactivated</option>
-              </select>
-            </div>
-          </div>
-          <div class="admin-table-wrap">
-            <table class="admin-table">
-              <thead><tr><th>Patient</th><th>Username</th><th>Contact</th><th>Patient ID</th><th>Status</th><th>Actions</th></tr></thead>
-              <tbody id="adminUserRows"></tbody>
-            </table>
-          </div>
-        </section>
-      </section>
-    </main>
-  </div>
-</section>
-
 <nav id="nav" hidden>
 
   <button data-go="home"><i data-i="home"></i>Home</button>
 
   <button data-go="appointments"><i data-i="cal"></i>Appointments</button>
+
+  <button data-go="certificates"><i data-i="file"></i>Certificates</button>
 
   <button data-go="profile"><i data-i="user"></i>Profile</button>
 

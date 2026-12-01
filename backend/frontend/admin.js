@@ -1,0 +1,581 @@
+const env = import.meta.env || {};
+const configuredApiUrl = env.VITE_API_URL?.trim();
+const API_URL = (
+  configuredApiUrl ||
+  (env.DEV || ["localhost", "127.0.0.1"].includes(location.hostname)
+    ? "http://127.0.0.1:8000"
+    : "")
+).replace(/\/+$/, "");
+
+const TOKEN_KEY = "miascsAdminToken";
+const ADMIN_KEY = "miascsAdminProfile";
+const $ = (selector) => document.querySelector(selector);
+function readStoredAdmin() {
+  const stored = sessionStorage.getItem(ADMIN_KEY);
+  if (!stored) return null;
+  try {
+    return JSON.parse(stored);
+  } catch {
+    sessionStorage.removeItem(ADMIN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    return null;
+  }
+}
+
+const state = {
+  token: sessionStorage.getItem(TOKEN_KEY),
+  admin: readStoredAdmin(),
+  dashboard: null,
+  queues: [],
+  appointments: [],
+  patients: [],
+  certificates: [],
+  announcements: [],
+  activePage: "dashboard",
+  selectedQueue: "",
+};
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character]);
+}
+
+async function api(path, options = {}, authenticated = true) {
+  const headers = new Headers(options.headers || {});
+  headers.set("Accept", "application/json");
+  if (options.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (authenticated && state.token) {
+    headers.set("Authorization", `Bearer ${state.token}`);
+  }
+
+  const response = await fetch(`${API_URL}${path}`, { ...options, headers });
+  const text = await response.text();
+  let result = {};
+  if (text) {
+    try {
+      result = JSON.parse(text);
+    } catch {
+      result = { detail: text };
+    }
+  }
+  if (!response.ok) {
+    if (response.status === 401 && authenticated && state.token) {
+      endSession();
+      toast("Your administrator session has expired. Please sign in again.");
+    }
+    throw new Error(result.detail || `Request failed (${response.status}).`);
+  }
+  return result;
+}
+
+function toast(message) {
+  const element = $("#toast");
+  element.textContent = message;
+  element.classList.add("visible");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => element.classList.remove("visible"), 3500);
+}
+
+function showPageError(message = "") {
+  const element = $("#pageError");
+  element.textContent = message;
+  element.hidden = !message;
+}
+
+function setSession(admin, token) {
+  state.admin = admin;
+  state.token = token;
+  sessionStorage.setItem(TOKEN_KEY, token);
+  sessionStorage.setItem(ADMIN_KEY, JSON.stringify(admin));
+  $("#loginScreen").hidden = true;
+  $("#adminApp").hidden = false;
+  renderAdminProfile();
+}
+
+function endSession() {
+  state.token = null;
+  state.admin = null;
+  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(ADMIN_KEY);
+  $("#adminApp").hidden = true;
+  $("#loginScreen").hidden = false;
+  $("#adminPassword").value = "";
+  $("#loginError").hidden = true;
+  closeSidebar();
+}
+
+function renderAdminProfile() {
+  const admin = state.admin || {};
+  const name = admin.name || admin.username || "MIASCS Staff";
+  const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+  $("#topAdminName").textContent = name;
+  $("#adminInitials").textContent = initials || "MI";
+  $("#greeting").textContent = `${greeting()}, ${name}!`;
+  $("#settingsName").textContent = name;
+  $("#settingsEmail").textContent = admin.email || "Administrator account";
+}
+
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+function updateClock() {
+  $("#topDate").textContent = new Intl.DateTimeFormat("en-PH", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date());
+}
+
+function formatDate(value, options = { month: "short", day: "numeric", year: "numeric" }) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("en-PH", options).format(date);
+}
+
+function formatTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : new Intl.DateTimeFormat("en-PH", { hour: "numeric", minute: "2-digit" }).format(date);
+}
+
+function setEmptyRow(colspan, message) {
+  return `<tr><td class="empty-state" colspan="${colspan}">${escapeHtml(message)}</td></tr>`;
+}
+
+function badge(value) {
+  const safe = String(value || "pending").toLowerCase();
+  return `<span class="badge ${escapeHtml(safe)}">${escapeHtml(safe)}</span>`;
+}
+
+function selectedQueue() {
+  return state.queues.find((queue) => queue.id === state.selectedQueue) || state.queues[0] || null;
+}
+
+function renderQueueBody(queue) {
+  if (!queue) return '<p class="empty-state">No queue data is available yet.</p>';
+  const ahead = Math.max(queue.lastIssued - queue.nowServing, 0);
+  const ratio = queue.lastIssued > 0
+    ? Math.min(100, Math.round((queue.nowServing / queue.lastIssued) * 100))
+    : 0;
+  return `
+    <div class="queue-number-row">
+      <div class="queue-number current"><span>Now Serving</span><strong>#${queue.nowServing}</strong></div>
+      <div class="queue-number"><span>Last Ticket Issued</span><strong>#${queue.lastIssued}</strong></div>
+    </div>
+    <div class="queue-meta"><span>${ahead} patient${ahead === 1 ? "" : "s"} waiting</span><span>${queue.isLive ? "Queue is live" : "Queue paused"}</span></div>
+    <div class="queue-track" aria-label="${ratio}% of tickets called"><span style="width:${ratio}%"></span></div>`;
+}
+
+function renderDashboard() {
+  const dashboard = state.dashboard;
+  if (dashboard) {
+    $("#statPatients").textContent = Number(dashboard.totalPatients).toLocaleString();
+    $("#statAppointments").textContent = Number(dashboard.todaysAppointments).toLocaleString();
+    $("#statCompleted").textContent = Number(dashboard.completedToday).toLocaleString();
+    $("#statRequests").textContent = Number(dashboard.pendingCertificates).toLocaleString();
+  }
+
+  const queueSelect = $("#dashboardQueueSelect");
+  queueSelect.innerHTML = state.queues.map((queue) =>
+    `<option value="${escapeHtml(queue.id)}">${escapeHtml(queue.department)}</option>`
+  ).join("");
+  if (state.queues.some((queue) => queue.id === state.selectedQueue)) {
+    queueSelect.value = state.selectedQueue;
+  } else {
+    state.selectedQueue = state.queues[0]?.id || "";
+    queueSelect.value = state.selectedQueue;
+  }
+  const activeQueue = selectedQueue();
+  $("#dashboardQueueBody").innerHTML = renderQueueBody(activeQueue);
+  $("#dashboardCallNext").disabled = !activeQueue || activeQueue.nowServing >= activeQueue.lastIssued;
+
+  const pending = state.certificates.filter((request) => request.status === "pending").slice(0, 4);
+  $("#dashboardCertificates").innerHTML = pending.length
+    ? pending.map((request) => `
+      <tr>
+        <td><strong>${escapeHtml(request.patientName)}</strong><small>${escapeHtml(request.patientCode)}</small></td>
+        <td>${escapeHtml(request.certificateType)}</td>
+        <td>${escapeHtml(formatDate(request.requestedAt, { month: "short", day: "numeric" }))}</td>
+        <td>${badge(request.status)}</td>
+      </tr>`).join("")
+    : setEmptyRow(4, "No pending certificate requests.");
+
+  $("#dashboardAnnouncements").innerHTML = announcementMarkup(state.announcements.slice(0, 3));
+}
+
+function announcementMarkup(items) {
+  if (!items.length) return '<p class="empty-state">No announcements have been published.</p>';
+  return items.map((item) => `
+    <article class="announcement-item">
+      <div class="announcement-meta"><span>${escapeHtml(item.category)}</span><time>${escapeHtml(formatDate(item.publishedAt))}</time></div>
+      <h3>${escapeHtml(item.title)}${item.pinned ? " · Pinned" : ""}</h3>
+      <p>${escapeHtml(item.body)}</p>
+    </article>`).join("");
+}
+
+function renderAppointments() {
+  const query = $("#appointmentSearch").value.trim().toLowerCase();
+  const items = state.appointments.filter((item) =>
+    [item.patientName, item.patientCode, item.doctorName, item.department]
+      .some((value) => String(value || "").toLowerCase().includes(query))
+  );
+  $("#appointmentsTable").innerHTML = items.length
+    ? items.map((item) => `
+      <tr>
+        <td><strong>${escapeHtml(item.patientName)}</strong><small>${escapeHtml(item.patientCode)}</small></td>
+        <td><strong>${escapeHtml(item.doctorName)}</strong><small>${escapeHtml(item.department)}</small></td>
+        <td>${escapeHtml(formatDate(item.date))}<small>${escapeHtml(item.time)}</small></td>
+        <td>${item.queueNumber == null ? "—" : `#${escapeHtml(item.queueNumber)}`}</td>
+        <td>${badge(item.status)}</td>
+        <td>${item.status === "confirmed" ? `
+          <button class="row-action" type="button" data-appointment-action="completed" data-id="${escapeHtml(item.id)}">Complete</button>
+          <button class="row-action danger" type="button" data-appointment-action="cancelled" data-id="${escapeHtml(item.id)}">Cancel</button>` : "—"}</td>
+      </tr>`).join("")
+    : setEmptyRow(6, query ? "No matching appointments." : "No appointments found.");
+}
+
+function renderPatients() {
+  const query = $("#patientSearch").value.trim().toLowerCase();
+  const items = state.patients.filter((patient) =>
+    [patient.name, patient.email, patient.phone, patient.patientCode]
+      .some((value) => String(value || "").toLowerCase().includes(query))
+  );
+  $("#patientsTable").innerHTML = items.length
+    ? items.map((patient) => `
+      <tr>
+        <td><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(patient.username)}</small></td>
+        <td>${escapeHtml(patient.patientCode || "—")}</td>
+        <td>${escapeHtml(patient.email)}<small>${escapeHtml(patient.phone)}</small></td>
+        <td>${escapeHtml(formatDate(patient.createdAt))}</td>
+        <td>${badge(patient.isActive ? "active" : "inactive")}</td>
+        <td><button class="row-action ${patient.isActive ? "danger" : ""}" type="button" data-patient-toggle="${escapeHtml(patient.id)}" data-active="${patient.isActive}">${patient.isActive ? "Deactivate" : "Reactivate"}</button></td>
+      </tr>`).join("")
+    : setEmptyRow(6, query ? "No matching patients." : "No patient accounts found.");
+}
+
+function renderCertificates() {
+  $("#certificatesTable").innerHTML = state.certificates.length
+    ? state.certificates.map((request) => `
+      <tr>
+        <td><strong>${escapeHtml(request.patientName)}</strong><small>${escapeHtml(request.patientCode)}</small></td>
+        <td>${escapeHtml(request.certificateType)}</td>
+        <td>${escapeHtml(formatDate(request.requestedAt))}</td>
+        <td>${badge(request.status)}</td>
+        <td>${request.status === "pending" ? `
+          <button class="row-action" type="button" data-certificate-action="approved" data-id="${escapeHtml(request.id)}">Approve</button>
+          <button class="row-action danger" type="button" data-certificate-action="rejected" data-id="${escapeHtml(request.id)}">Reject</button>` : "—"}</td>
+      </tr>`).join("")
+    : setEmptyRow(5, "No certificate requests found.");
+}
+
+function renderQueues() {
+  $("#queuesGrid").innerHTML = state.queues.length
+    ? state.queues.map((queue) => {
+      const ahead = Math.max(queue.lastIssued - queue.nowServing, 0);
+      return `
+        <article class="panel queue-card">
+          <div class="panel-heading"><div><p class="eyebrow">DEPARTMENT QUEUE</p><h2>${escapeHtml(queue.department)}</h2></div>${badge(queue.isLive ? "active" : "paused")}</div>
+          ${renderQueueBody(queue)}
+          <button class="primary-button call-next" type="button" data-queue-next="${escapeHtml(queue.id)}" ${queue.nowServing >= queue.lastIssued ? "disabled" : ""}>Call Next Patient <span aria-hidden="true">→</span></button>
+        </article>`;
+    }).join("")
+    : '<article class="panel"><p class="empty-state">No queues are configured.</p></article>';
+}
+
+function renderAnnouncements() {
+  $("#announcementsList").innerHTML = announcementMarkup(state.announcements);
+}
+
+function renderReports() {
+  const counts = state.appointments.reduce((summary, item) => {
+    summary[item.status] = (summary[item.status] || 0) + 1;
+    return summary;
+  }, {});
+  $("#reportTotal").textContent = state.appointments.length.toLocaleString();
+  $("#reportCompleted").textContent = (counts.completed || 0).toLocaleString();
+  $("#reportConfirmed").textContent = (counts.confirmed || 0).toLocaleString();
+  $("#reportCancelled").textContent = (counts.cancelled || 0).toLocaleString();
+  const items = [...state.appointments].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 20);
+  $("#reportsTable").innerHTML = items.length
+    ? items.map((item) => `
+      <tr><td><strong>${escapeHtml(item.patientName)}</strong><small>${escapeHtml(item.patientCode)}</small></td>
+      <td>${escapeHtml(item.department)}</td><td>${escapeHtml(formatDate(item.date))}</td><td>${badge(item.status)}</td></tr>`).join("")
+    : setEmptyRow(4, "No appointment data available.");
+}
+
+function renderPage(page) {
+  state.activePage = page;
+  showPageError("");
+  document.querySelectorAll(".page-view").forEach((view) => {
+    view.hidden = view.id !== `page-${page}`;
+  });
+  document.querySelectorAll(".nav-item[data-nav]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.nav === page);
+  });
+  closeSidebar();
+}
+
+function closeSidebar() {
+  $("#sidebar").classList.remove("is-open");
+  $("#sidebarScrim").hidden = true;
+}
+
+async function refreshAll() {
+  showPageError("");
+  const [dashboard, queues, appointments, patients, certificates, announcements] = await Promise.all([
+    api("/api/admin/dashboard"),
+    api("/api/admin/queues"),
+    api("/api/admin/appointments"),
+    api("/api/admin/patients"),
+    api("/api/admin/certificate-requests"),
+    api("/api/announcements", {}, false),
+  ]);
+  state.dashboard = dashboard;
+  state.queues = queues;
+  state.appointments = appointments;
+  state.patients = patients;
+  state.certificates = certificates;
+  state.announcements = announcements;
+  renderDashboard();
+  renderAppointments();
+  renderPatients();
+  renderCertificates();
+  renderQueues();
+  renderAnnouncements();
+  renderReports();
+}
+
+async function enterAdmin(admin, token) {
+  setSession(admin, token);
+  renderPage("dashboard");
+  try {
+    await refreshAll();
+  } catch (error) {
+    showPageError(error.message || "Unable to load the staff dashboard.");
+  }
+}
+
+async function updateQueue(queueId) {
+  const button = $("#dashboardCallNext");
+  button.disabled = true;
+  try {
+    const updated = await api(`/api/admin/queues/${encodeURIComponent(queueId)}/next`, {
+      method: "POST",
+    });
+    state.queues = state.queues.map((queue) => queue.id === updated.id ? updated : queue);
+    renderDashboard();
+    renderQueues();
+    toast(`${updated.department}: now serving #${updated.nowServing}.`);
+  } catch (error) {
+    showPageError(error.message || "Unable to call the next patient.");
+  } finally {
+    button.disabled = false;
+    const queue = selectedQueue();
+    button.disabled = !queue || queue.nowServing >= queue.lastIssued;
+  }
+}
+
+async function updateAppointment(appointmentId, newStatus) {
+  if (newStatus === "cancelled" && !window.confirm("Cancel this appointment?")) return;
+  try {
+    await api(`/api/admin/appointments/${encodeURIComponent(appointmentId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: newStatus }),
+    });
+    toast(`Appointment ${newStatus}.`);
+    await refreshAll();
+  } catch (error) {
+    showPageError(error.message || "Unable to update appointment.");
+  }
+}
+
+async function updatePatient(patientId, isActive) {
+  const action = isActive ? "reactivate" : "deactivate";
+  if (!window.confirm(`Are you sure you want to ${action} this patient account?`)) return;
+  try {
+    await api(`/api/admin/patients/${encodeURIComponent(patientId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ isActive }),
+    });
+    toast(`Patient account ${isActive ? "reactivated" : "deactivated"}.`);
+    await refreshAll();
+  } catch (error) {
+    showPageError(error.message || "Unable to update patient account.");
+  }
+}
+
+async function updateCertificate(requestId, newStatus) {
+  if (newStatus === "rejected" && !window.confirm("Reject this certificate request?")) return;
+  try {
+    await api(`/api/admin/certificate-requests/${encodeURIComponent(requestId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: newStatus }),
+    });
+    toast(`Certificate request ${newStatus}.`);
+    await refreshAll();
+  } catch (error) {
+    showPageError(error.message || "Unable to update certificate request.");
+  }
+}
+
+function downloadAppointmentsCsv() {
+  const columns = ["patient", "patientCode", "doctor", "department", "date", "time", "queueNumber", "status"];
+  const rows = state.appointments.map((item) => [
+    item.patientName,
+    item.patientCode,
+    item.doctorName,
+    item.department,
+    item.date,
+    item.time,
+    item.queueNumber ?? "",
+    item.status,
+  ]);
+  const csv = [columns, ...rows]
+    .map((row) => row.map((value) => `"${String(value ?? "").replace(/"/g, '""')}"`).join(","))
+    .join("\r\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `miascs-appointments-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+$("#adminLoginForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("#loginButton");
+  const errorElement = $("#loginError");
+  errorElement.hidden = true;
+  button.disabled = true;
+  button.textContent = "Signing in…";
+  try {
+    const result = await api("/api/admin/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        identifier: $("#adminIdentifier").value.trim(),
+        password: $("#adminPassword").value,
+      }),
+    }, false);
+    await enterAdmin(result.admin, result.token);
+  } catch (error) {
+    errorElement.textContent = error instanceof TypeError
+      ? "Unable to reach the server. Check that the backend is running."
+      : error.message || "Unable to sign in.";
+    errorElement.hidden = false;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Sign in";
+  }
+});
+
+$("#togglePassword").addEventListener("click", () => {
+  const password = $("#adminPassword");
+  const visible = password.type === "password";
+  password.type = visible ? "text" : "password";
+  $("#togglePassword").textContent = visible ? "Hide" : "Show";
+  $("#togglePassword").setAttribute("aria-label", visible ? "Hide password" : "Show password");
+});
+
+document.querySelectorAll("[data-nav]").forEach((button) => {
+  button.addEventListener("click", () => renderPage(button.dataset.nav));
+});
+
+document.querySelectorAll("[data-refresh]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await refreshAll();
+      toast("Dashboard data refreshed.");
+    } catch (error) {
+      showPageError(error.message || "Unable to refresh dashboard data.");
+    } finally {
+      button.disabled = false;
+    }
+  });
+});
+
+$("#dashboardQueueSelect").addEventListener("change", (event) => {
+  state.selectedQueue = event.target.value;
+  renderDashboard();
+});
+$("#dashboardCallNext").addEventListener("click", () => {
+  const queue = selectedQueue();
+  if (queue) updateQueue(queue.id);
+});
+$("#queuesGrid").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-queue-next]");
+  if (button) updateQueue(button.dataset.queueNext);
+});
+$("#appointmentsTable").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-appointment-action]");
+  if (button) updateAppointment(button.dataset.id, button.dataset.appointmentAction);
+});
+$("#patientsTable").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-patient-toggle]");
+  if (button) updatePatient(button.dataset.patientToggle, button.dataset.active !== "true");
+});
+$("#certificatesTable").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-certificate-action]");
+  if (button) updateCertificate(button.dataset.id, button.dataset.certificateAction);
+});
+$("#appointmentSearch").addEventListener("input", renderAppointments);
+$("#patientSearch").addEventListener("input", renderPatients);
+
+$("#announcementForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const formData = new FormData(form);
+    await api("/api/admin/announcements", {
+      method: "POST",
+      body: JSON.stringify({
+        category: formData.get("category"),
+        title: formData.get("title"),
+        body: formData.get("body"),
+        pinned: formData.get("pinned") === "on",
+      }),
+    });
+    form.reset();
+    await refreshAll();
+    toast("Announcement published.");
+  } catch (error) {
+    showPageError(error.message || "Unable to publish announcement.");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#exportAppointments").addEventListener("click", downloadAppointmentsCsv);
+$("#logoutButton").addEventListener("click", endSession);
+$("#settingsLogout").addEventListener("click", endSession);
+$("#menuButton").addEventListener("click", () => {
+  $("#sidebar").classList.add("is-open");
+  $("#sidebarScrim").hidden = false;
+});
+$("#sidebarScrim").addEventListener("click", closeSidebar);
+
+updateClock();
+setInterval(updateClock, 30_000);
+if (state.token) {
+  $("#loginScreen").hidden = true;
+  $("#adminApp").hidden = false;
+  renderAdminProfile();
+  refreshAll().catch((error) => showPageError(error.message || "Unable to load the staff dashboard."));
+}

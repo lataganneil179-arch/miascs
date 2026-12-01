@@ -1,6 +1,8 @@
 """Sign in, registration and account lookup."""
 
 from fastapi import APIRouter, HTTPException, Request, status
+from google.auth.exceptions import GoogleAuthError
+from google.api_core.exceptions import GoogleAPICallError
 
 from ..accounts import find_patient, register_patient
 from ..config import get_settings
@@ -19,6 +21,13 @@ _throttle = LoginThrottle(window_seconds=_settings.login_window_seconds)
 _DUMMY_HASH = hash_password("not-a-real-password")
 
 
+def _database_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Patient database unavailable. Check the Firebase service-account credentials.",
+    )
+
+
 @router.post("/login", response_model=LoginResponse)
 def login(payload: LoginRequest, request: Request) -> LoginResponse:
     identifier = payload.identifier.strip().lower()
@@ -28,9 +37,12 @@ def login(payload: LoginRequest, request: Request) -> LoginResponse:
     _throttle.ensure_allowed(account_key, _settings.login_max_attempts)
     _throttle.ensure_allowed(ip_key, _settings.login_max_attempts * 4)
 
-    snapshot = find_patient("email", identifier)
-    if snapshot is None:
-        snapshot = find_patient("username", identifier)
+    try:
+        snapshot = find_patient("email", identifier)
+        if snapshot is None:
+            snapshot = find_patient("username", identifier)
+    except (GoogleAPICallError, GoogleAuthError) as error:
+        raise _database_unavailable() from error
 
     data = (snapshot.to_dict() or {}) if snapshot is not None else {}
     password_ok = verify_password(payload.password, data.get("password_hash") or _DUMMY_HASH)
@@ -49,32 +61,32 @@ def login(payload: LoginRequest, request: Request) -> LoginResponse:
             detail="This account is deactivated. Contact the infirmary for assistance.",
         )
 
-    role = data.get("role", "patient")
-    if role != payload.role:
-        # Only reached with the correct password, so this leaks nothing useful.
-        article = "an" if role[0] in "aeiou" else "a"
+    if data.get("role", "patient") != "patient":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"This account is registered as {article} {role}.",
+            detail="Only patient accounts can sign in.",
         )
 
     _throttle.clear(account_key)
     return LoginResponse(
-        token=create_token(snapshot.id, role),
+        token=create_token(snapshot.id, "patient"),
         patient=patient_out(snapshot.id, data),
-        role=role,
+        role="patient",
     )
 
 
 @router.post("/register", response_model=LoginResponse, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterRequest) -> LoginResponse:
-    patient_id, record = register_patient(
-        name=payload.name,
-        email=payload.email,
-        username=payload.username,
-        phone=payload.phone,
-        password=payload.password,
-    )
+    try:
+        patient_id, record = register_patient(
+            name=payload.name,
+            email=payload.email,
+            username=payload.username,
+            phone=payload.phone,
+            password=payload.password,
+        )
+    except (GoogleAPICallError, GoogleAuthError) as error:
+        raise _database_unavailable() from error
     return LoginResponse(
         token=create_token(patient_id, "patient"),
         patient=patient_out(patient_id, record),

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#075c55">
+    <title>Staff Admin | MIASCS</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="admin.css">
+  </head>
+  <body>
+    <section class="login-screen" id="loginScreen">
+      <form class="login-card" id="adminLoginForm">
+        <div class="brand-mark" aria-hidden="true">+</div>
+        <p class="eyebrow">MONTALBAN INFIRMARY</p>
+        <h1>Staff portal</h1>
+        <p class="muted">Sign in with an administrator account to continue.</p>
+        <label for="adminIdentifier">Email or username</label>
+        <input id="adminIdentifier" name="identifier" autocomplete="username" required>
+        <label for="adminPassword">Password</label>
+        <div class="password-input">
+          <input id="adminPassword" name="password" type="password" autocomplete="current-password" required>
+          <button type="button" id="togglePassword" aria-label="Show password">Show</button>
+        </div>
+        <p class="form-error" id="loginError" role="alert" hidden></p>
+        <button class="primary-button login-submit" id="loginButton" type="submit">Sign in</button>
+        <a class="patient-link" href="index.html">Back to patient portal</a>
+      </form>
+    </section>
+
+    <div class="admin-layout" id="adminApp" hidden>
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#dashboard" data-nav="dashboard" aria-label="MIASCS dashboard">
+          <span class="brand-icon" aria-hidden="true">+</span>
+          <span><strong>MIASCS</strong><small>Montalban Infirmary</small></span>
+        </a>
+        <p class="sidebar-caption">STAFF WORKSPACE</p>
+        <nav class="side-nav" aria-label="Staff navigation">
+          <button class="nav-item active" type="button" data-nav="dashboard"><span aria-hidden="true">▦</span>Dashboard</button>
+          <button class="nav-item" type="button" data-nav="appointments"><span aria-hidden="true">▣</span>Appointments</button>
+          <button class="nav-item" type="button" data-nav="queue"><span aria-hidden="true">◷</span>Queue Management</button>
+          <button class="nav-item" type="button" data-nav="certificates"><span aria-hidden="true">▤</span>Certificate Requests</button>
+          <button class="nav-item" type="button" data-nav="patients"><span aria-hidden="true">♧</span>Patients</button>
+          <button class="nav-item" type="button" data-nav="announcements"><span aria-hidden="true">◉</span>Announcements</button>
+          <button class="nav-item" type="button" data-nav="reports"><span aria-hidden="true">▥</span>Reports</button>
+          <button class="nav-item" type="button" data-nav="settings"><span aria-hidden="true">⚙</span>Settings</button>
+        </nav>
+        <div class="sidebar-footer">
+          <p>Quality care.<br>Closer to you.</p>
+          <button class="nav-item logout-button" id="logoutButton" type="button"><span aria-hidden="true">↪</span>Log out</button>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <button class="menu-button" id="menuButton" type="button" aria-label="Open navigation">☰</button>
+          <div class="topbar-label">STAFF DASHBOARD</div>
+          <div class="topbar-spacer"></div>
+          <time class="topbar-date" id="topDate"></time>
+          <div class="account-chip">
+            <span class="avatar" id="adminInitials">MI</span>
+            <span class="account-name" id="topAdminName">MIASCS Staff</span>
+          </div>
+        </header>
+
+        <div class="content">
+          <section class="page-view" id="page-dashboard">
+            <div class="page-heading">
+              <div><p class="eyebrow">MONTALBAN INFIRMARY</p><h1 id="greeting">Good day, MIASCS Staff!</h1><p class="muted">Here is your clinic overview for today.</p></div>
+              <button class="secondary-button" type="button" data-refresh>↻ Refresh</button>
+            </div>
+            <div class="stat-grid">
+              <article class="stat-card"><span class="stat-icon">♧</span><div><p>Total Patients</p><strong id="statPatients">—</strong></div></article>
+              <article class="stat-card"><span class="stat-icon">▣</span><div><p>Today's Appointments</p><strong id="statAppointments">—</strong></div></article>
+              <article class="stat-card"><span class="stat-icon success">✓</span><div><p>Completed Today</p><strong id="statCompleted">—</strong></div></article>
+              <article class="stat-card"><span class="stat-icon warning">◷</span><div><p>Pending Requests</p><strong id="statRequests">—</strong></div></article>
+            </div>
+
+            <div class="dashboard-grid">
+              <article class="panel queue-panel">
+                <div class="panel-heading"><div><p class="eyebrow">LIVE QUEUE</p><h2>Today's Queue</h2></div><label class="sr-only" for="dashboardQueueSelect">Select department queue</label><select id="dashboardQueueSelect" class="compact-select"></select></div>
+                <div id="dashboardQueueBody" class="queue-body"><p class="empty-state">Loading queue…</p></div>
+                <button class="primary-button call-next" id="dashboardCallNext" type="button">Call Next Patient <span aria-hidden="true">→</span></button>
+              </article>
+              <article class="panel">
+                <div class="panel-heading"><div><p class="eyebrow">NEEDS ATTENTION</p><h2>Certificate Requests</h2></div><button class="text-button" type="button" data-nav="certificates">View all →</button></div>
+                <div class="table-wrap"><table><thead><tr><th>Patient</th><th>Type</th><th>Requested</th><th>Status</th></tr></thead><tbody id="dashboardCertificates"></tbody></table></div>
+              </article>
+              <article class="panel">
+                <div class="panel-heading"><div><p class="eyebrow">LATEST UPDATES</p><h2>Recent Announcements</h2></div><button class="text-button" type="button" data-nav="announcements">View all →</button></div>
+                <div class="announcement-list" id="dashboardAnnouncements"></div>
+              </article>
+              <article class="panel quick-panel">
+                <div class="panel-heading"><div><p class="eyebrow">SHORTCUTS</p><h2>Quick Actions</h2></div></div>
+                <div class="quick-actions">
+                  <button type="button" data-nav="appointments"><span>▣</span>View Appointments</button>
+                  <button type="button" data-nav="patients"><span>♧</span>View Patients</button>
+                  <button type="button" data-nav="certificates"><span>▤</span>Review Requests</button>
+                  <button type="button" data-nav="reports"><span>▥</span>View Reports</button>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <section class="page-view" id="page-appointments" hidden>
+            <div class="page-heading"><div><p class="eyebrow">SCHEDULE</p><h1>Appointments</h1><p class="muted">Review and update patient visits.</p></div><button class="secondary-button" type="button" data-refresh>↻ Refresh</button></div>
+            <article class="panel"><div class="table-toolbar"><label class="search-box">Search appointments<input id="appointmentSearch" type="search" placeholder="Patient, doctor, or department"></label></div><div class="table-wrap"><table><thead><tr><th>Patient</th><th>Doctor / Department</th><th>Date &amp; time</th><th>Queue #</th><th>Status</th><th>Action</th></tr></thead><tbody id="appointmentsTable"></tbody></table></div></article>
+          </section>
+
+          <section class="page-view" id="page-queue" hidden>
+            <div class="page-heading"><div><p class="eyebrow">PATIENT FLOW</p><h1>Queue Management</h1><p class="muted">Call the next waiting patient in a department.</p></div><button class="secondary-button" type="button" data-refresh>↻ Refresh</button></div>
+            <div class="queue-grid" id="queuesGrid"></div>
+          </section>
+
+          <section class="page-view" id="page-certificates" hidden>
+            <div class="page-heading"><div><p class="eyebrow">DOCUMENTS</p><h1>Certificate Requests</h1><p class="muted">Review and update patient certificate requests.</p></div><button class="secondary-button" type="button" data-refresh>↻ Refresh</button></div>
+            <article class="panel"><div class="table-wrap"><table><thead><tr><th>Patient</th><th>Type</th><th>Date requested</th><th>Status</th><th>Action</th></tr></thead><tbody id="certificatesTable"></tbody></table></div></article>
+          </section>
+
+          <section class="page-view" id="page-patients" hidden>
+            <div class="page-heading"><div><p class="eyebrow">PATIENT DIRECTORY</p><h1>Patients</h1><p class="muted">Review accounts and manage access.</p></div><button class="secondary-button" type="button" data-refresh>↻ Refresh</button></div>
+            <article class="panel"><div class="table-toolbar"><label class="search-box">Search patients<input id="patientSearch" type="search" placeholder="Name, email, or patient ID"></label></div><div class="table-wrap"><table><thead><tr><th>Patient</th><th>Patient ID</th><th>Email / Phone</th><th>Joined</th><th>Access</th><th>Action</th></tr></thead><tbody id="patientsTable"></tbody></table></div></article>
+          </section>
+
+          <section class="page-view" id="page-announcements" hidden>
+            <div class="page-heading"><div><p class="eyebrow">CLINIC UPDATES</p><h1>Announcements</h1><p class="muted">Publish updates shown in the patient portal.</p></div><button class="secondary-button" type="button" data-refresh>↻ Refresh</button></div>
+            <div class="form-list-grid">
+              <form class="panel announcement-form" id="announcementForm">
+                <h2>New announcement</h2>
+                <label>Category<input name="category" maxlength="60" required placeholder="Health Advisory"></label>
+                <label>Title<input name="title" maxlength="120" required placeholder="Clinic update"></label>
+                <label>Message<textarea name="body" rows="5" maxlength="2000" required placeholder="Write an update for patients"></textarea></label>
+                <label class="checkbox-label"><input name="pinned" type="checkbox"> Pin this announcement</label>
+                <button class="primary-button" type="submit">Publish announcement</button>
+              </form>
+              <article class="panel"><div class="panel-heading"><div><p class="eyebrow">PUBLISHED</p><h2>Recent updates</h2></div></div><div class="announcement-list" id="announcementsList"></div></article>
+            </div>
+          </section>
+
+          <section class="page-view" id="page-reports" hidden>
+            <div class="page-heading"><div><p class="eyebrow">OPERATIONS</p><h1>Reports</h1><p class="muted">Summary from appointments currently stored in the clinic database.</p></div><button class="secondary-button" id="exportAppointments" type="button">↓ Export CSV</button></div>
+            <div class="stat-grid report-stats">
+              <article class="stat-card"><span class="stat-icon">▣</span><div><p>All Appointments</p><strong id="reportTotal">—</strong></div></article>
+              <article class="stat-card"><span class="stat-icon success">✓</span><div><p>Completed</p><strong id="reportCompleted">—</strong></div></article>
+              <article class="stat-card"><span class="stat-icon warning">◷</span><div><p>Confirmed</p><strong id="reportConfirmed">—</strong></div></article>
+              <article class="stat-card"><span class="stat-icon">×</span><div><p>Cancelled</p><strong id="reportCancelled">—</strong></div></article>
+            </div>
+            <article class="panel"><div class="panel-heading"><div><p class="eyebrow">RECENT ACTIVITY</p><h2>Appointment records</h2></div></div><div class="table-wrap"><table><thead><tr><th>Patient</th><th>Department</th><th>Date</th><th>Status</th></tr></thead><tbody id="reportsTable"></tbody></table></div></article>
+          </section>
+
+          <section class="page-view" id="page-settings" hidden>
+            <div class="page-heading"><div><p class="eyebrow">ACCOUNT</p><h1>Settings</h1><p class="muted">Administrator session information.</p></div></div>
+            <article class="panel settings-panel"><div><p class="eyebrow">SIGNED IN AS</p><h2 id="settingsName">—</h2><p class="muted" id="settingsEmail">—</p></div><div class="settings-badge">Administrator access</div><p class="settings-note">Admin access is verified by the backend on every protected request. Sign out when using a shared device.</p><button class="secondary-button" id="settingsLogout" type="button">Log out</button></article>
+          </section>
+          <p class="page-error" id="pageError" role="status" hidden></p>
+        </div>
+      </main>
+      <button class="sidebar-scrim" id="sidebarScrim" type="button" aria-label="Close navigation" hidden></button>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="admin.js"></script>
+  </body>
+</html>
