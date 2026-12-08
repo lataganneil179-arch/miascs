@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b6b5f">
+<title>MIASCS – Montalban Infirmary</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header id="topbar">
+  <span class="t" id="pageTitle">PATIENT DASHBOARD</span>
+  <div class="r">
+    <span class="chip" id="todayChip"></span>
+    <button class="ib" data-go="profile" data-account-initials aria-label="My profile">JS</button>
+  </div>
+</header>
+
+<div id="app">
+
+<section id="login" class="screen">
+  <div class="logo"><b><i data-i="plus"></i></b>MIASCS</div>
+  <p class="eyebrow">MONTALBAN INFIRMARY</p>
+  <h1>Care starts here.</h1>
+  <p class="sub">Log in to book your visit and stay connected to Montalban Infirmary.</p>
+  <label class="lbl" for="u">Email or Username</label>
+  <input class="inp" id="u" placeholder="Enter email or username" autocomplete="username">
+  <label class="lbl" for="pw">Password</label>
+  <div class="pw"><input class="inp" id="pw" type="password" placeholder="Enter your password" autocomplete="current-password"><button type="button" id="show">Show</button></div>
+  <button class="btn" id="loginBtn">Login</button>
+  <p class="center">Don’t have an account? <a href="#register" data-go="register">Register</a></p>
+  <p class="center"><a href="#" data-t="Please ask the infirmary staff to reset your password" style="font-weight:400;color:var(--mu)">Forgot Password?</a></p>
+  <div class="note"><b>Your health information stays private</b><span>Secure access to appointments and emergency assistance, in one place.</span></div>
+</section>
+
+<section id="register" class="screen" hidden>
+  <div class="top"><button class="ib pl" data-go="login" aria-label="Back to login">←</button><h2>Create Account</h2><span></span></div>
+  <div class="logo"><b><i data-i="plus"></i></b>MIASCS</div>
+  <p class="eyebrow">PATIENT REGISTRATION</p>
+  <h1>Join MIASCS.</h1>
+  <p class="sub">Create a patient account to manage your infirmary visits.</p>
+  <form id="registerForm">
+    <label class="lbl" for="regName">Complete Name</label>
+    <input class="inp" id="regName" name="name" placeholder="e.g. Juan Dela Cruz" autocomplete="name" required>
+    <label class="lbl" for="regDob">Date of Birth</label>
+    <input class="inp" id="regDob" name="dob" type="date" required>
+    <label class="lbl" for="regSex">Sex</label>
+    <select class="inp" id="regSex" name="sex" required><option value="">Select sex</option><option>Male</option><option>Female</option><option>Prefer not to say</option></select>
+    <label class="lbl" for="regPhone">Mobile Number</label>
+    <input class="inp" id="regPhone" name="phone" type="tel" placeholder="09XXXXXXXXX" autocomplete="tel" pattern="09[0-9]{9}" title="Enter an 11-digit Philippine mobile number starting with 09" required>
+    <label class="lbl" for="regEmail">Email Address</label>
+    <input class="inp" id="regEmail" name="email" type="email" placeholder="you@example.com" autocomplete="email" required>
+    <label class="lbl" for="regAddress">Home Address</label>
+    <input class="inp" id="regAddress" name="address" placeholder="Barangay, Municipality" autocomplete="street-address" required>
+    <label class="lbl" for="regUser">Username</label>
+    <input class="inp" id="regUser" name="username" minlength="4" placeholder="Choose a username" autocomplete="username" required>
+    <label class="lbl" for="regPassword">Password</label>
+    <input class="inp" id="regPassword" name="password" type="password" minlength="8" placeholder="At least 8 characters" autocomplete="new-password" required>
+    <label class="lbl" for="regConfirm">Confirm Password</label>
+    <input class="inp" id="regConfirm" name="confirmPassword" type="password" minlength="8" placeholder="Re-enter your password" autocomplete="new-password" required>
+    <label class="consent"><input type="checkbox" id="regConsent" required> I confirm that the information provided is accurate and agree to the handling of my information for appointment services.</label>
+    <button class="btn" type="submit">Create Patient Account</button>
+  </form>
+  <p class="center">Already have an account? <a href="#login" data-go="login">Log in</a></p>
+  <div class="note"><b>Privacy reminder</b><span>Use your own account and keep your sign-in details private. Only provide information requested by the infirmary.</span></div>
+</section>
+
+<!-- ============ HOME ============ -->
+<section id="home" class="screen" hidden>
+  <div class="top hometop">
+    <div class="brand"><span class="mk"><i data-i="plus"></i></span><div><b>Montalban Infirmary</b><small>Appointment and<br>Smart Care System</small></div></div>
+    <div class="hbtn">
+      <button class="ib refresh" id="refreshHome" type="button" aria-label="Refresh dashboard" title="Refresh dashboard"><i data-i="refresh"></i><span class="rl">Refresh</span></button>
+      <button class="ib" type="button" data-go="notifications" aria-label="Notifications" title="Notifications"><i data-i="bell"></i><span class="dot" id="bellDot" hidden></span></button>
+    </div>
+  </div>
+
+  <div class="pin" id="pinnedAnnouncement" hidden></div>
+
+  <button class="greet" type="button" data-go="profile">
+    <span class="av" data-account-initials>JS</span>
+    <span class="gt"><small id="greetTime">Good morning,</small><b id="greetName">Patient</b></span>
+    <i data-i="chev"></i>
+  </button>
+
+  <div class="card nextc" id="next"></div>
+  <div class="card queuec" id="queueStatus"></div>
+
+  <div class="sh"><h3>Quick Actions</h3></div>
+  <div class="qa">
+    <button data-book><span class="ic"><i data-i="cal"></i></span>Book<br>Appointment</button>
+    <button data-go="records"><span class="ic"><i data-i="records"></i></span>View<br>Records</button>
+    <button data-go="certificates"><span class="ic"><i data-i="file"></i></span>Request<br>Certificate</button>
+    <button data-contact><span class="ic"><i data-i="phone"></i></span>Contact<br>Us</button>
+  </div>
+
+  <div class="sh flex"><h3>Latest News</h3><a href="#" id="newsToggle">See All ›</a></div>
+  <div id="announcementsList" aria-live="polite"><div class="ann"><p class="empty">Log in to view the latest announcements.</p></div></div>
+</section>
+
+<!-- ============ APPOINTMENTS ============ -->
+<section id="appointments" class="screen" hidden>
+  <div class="top apptop"><button class="ib pl" data-go="home" aria-label="Back">←</button><h2>My Appointments</h2><span class="ib cb"><i data-i="cal"></i></span></div>
+  <div class="ph"><p class="eyebrow">MONTALBAN INFIRMARY</p><h1>My Appointments</h1><p class="sub">Book, review and track your visits.</p></div>
+
+  <button class="btn bookbtn" type="button" data-book>Book an appointment</button>
+
+  <form id="bookingForm" class="card fm" hidden>
+    <label class="lbl" for="bookDoctor">Doctor</label>
+    <select class="inp" id="bookDoctor" required>
+      <option value="">Choose a doctor</option>
+    </select>
+    <label class="lbl" for="bookDate">Date</label>
+    <input class="inp" id="bookDate" type="date" required>
+    <label class="lbl" for="bookTime">Time</label>
+    <input class="inp" id="bookTime" type="time" required>
+    <button class="btn" type="submit">Confirm appointment</button>
+    <button id="cancelBooking" type="button">Cancel</button>
+  </form>
+
+  <div class="tabs" id="tabs"><button class="on" data-k="up">Upcoming</button><button data-k="past">Past</button><button data-k="cx">Cancelled</button></div>
+
+  <div class="cnt"><h3 id="ctitle"></h3><small id="ccount"></small></div>
+  <div id="list"></div>
+
+  <div class="sh flex" id="historyHead" hidden><h3>Appointment History</h3><a href="#" id="seeAllHistory">See All ›</a></div>
+  <div id="history"></div>
+</section>
+
+<!-- ============ RECORDS ============ -->
+<section id="records" class="screen" hidden>
+  <div class="top"><button class="ib pl" data-go="home" aria-label="Back">←</button><h2>My Records</h2><span></span></div>
+  <div class="ph"><p class="eyebrow">PATIENT SERVICES</p><h1>My records.</h1><p class="sub">Your visit history and certificate requests in one place.</p></div>
+  <div class="rgrid">
+    <div class="card rsum" id="recSummary"></div>
+    <div>
+      <div class="sh"><h3>Visit history</h3><small id="recVisitsCount"></small></div>
+      <div id="recVisits"></div>
+    </div>
+    <div>
+      <div class="sh"><h3>Certificate requests</h3><small>Review status of your documents</small></div>
+      <div class="card" id="recCerts"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ NOTIFICATIONS ============ -->
+<section id="notifications" class="screen" hidden>
+  <div class="top"><button class="ib pl" data-go="home" aria-label="Back">←</button><h2>Notifications</h2><span></span></div>
+  <div class="ph"><p class="eyebrow">UPDATES</p><h1>Notifications.</h1><p class="sub">Appointment updates, clinic messages and announcements.</p></div>
+  <div class="sh flex"><small id="notifCount"></small><button type="button" class="lnk" id="markAllRead">Mark all as read</button></div>
+  <div id="notifList"></div>
+</section>
+
+<!-- ============ CERTIFICATES ============ -->
+<section id="certificates" class="screen" hidden>
+  <div class="top"><button class="ib pl" data-go="home" aria-label="Back to home">←</button><h2>Certificate Requests</h2><button class="ib" data-go="profile" data-account-initials>JS</button></div>
+  <div class="ph"><p class="eyebrow">PATIENT SERVICES</p><h1>Request a certificate.</h1><p class="sub">Choose the document you need. The infirmary team will review your request.</p></div>
+  <form id="certificateForm" class="card fm">
+    <label class="lbl" for="certificateType">Certificate type</label>
+    <select class="inp" id="certificateType" name="certificateType" required>
+      <option value="">Select a certificate</option>
+      <option value="Medical Certificate">Medical Certificate</option>
+      <option value="Fit-to-work">Fit-to-work</option>
+      <option value="Medical Abstract">Medical Abstract</option>
+    </select>
+    <button class="btn" type="submit">Submit Request</button>
+  </form>
+  <div class="sh"><h3>My requests</h3><small>Check the review status of your certificates.</small></div>
+  <div id="myCertificateRequests" class="card"><p class="empty">Loading your requests…</p></div>
+</section>
+
+<!-- ============ PROFILE ============ -->
+<section id="profile" class="screen" hidden>
+  <div class="top"><button class="ib pl" data-go="home" aria-label="Back"><i data-i="chev" style="transform:scaleX(-1)"></i></button><h2>Profile</h2><span></span></div>
+  <div class="ph"><p class="eyebrow">ACCOUNT</p><h1>My profile.</h1><p class="sub">Manage your details and account security.</p></div>
+  <div class="prof"><div class="av" data-account-initials>JS</div><div><h2 id="profileUsername">Username</h2><small id="patientCode">Patient ID</small></div></div>
+  <div class="sh"><h3 style="font-size:16px">Settings</h3></div>
+  <div class="set">
+    <button data-go="personal"><span><b>Personal Information</b><small>Update your name and contact details</small></span><i data-i="chev"></i></button>
+    <button data-go="security"><span><b>Password &amp; Security</b><small>Manage your password and account access</small></span><i data-i="chev"></i></button>
+    <div><span><b>Appointment Reminders</b><small>Get reminders before scheduled visits</small></span><button class="sw" id="rem" role="switch" aria-checked="true" aria-label="Appointment reminders"></button></div>
+  </div>
+  <button class="out" id="logout">Log Out</button>
+  <p class="ver">MIASCS - Version 1.0</p>
+</section>
+
+<!-- ============ PERSONAL INFORMATION ============ -->
+<section id="personal" class="screen" hidden>
+  <div class="top"><button class="ib pl" data-go="profile" aria-label="Back"><i data-i="chev" style="transform:scaleX(-1)"></i></button><h2>Personal Information</h2><span></span></div>
+  <div class="ph"><p class="eyebrow">ACCOUNT</p><h1>Personal information.</h1><p class="sub">Keep your name and contact details up to date.</p></div>
+  <form id="personalForm" class="card fm">
+    <label class="lbl" for="pName">Complete name</label>
+    <input class="inp" id="pName" name="name" autocomplete="name" required>
+    <label class="lbl" for="pUser">Username</label>
+    <input class="inp" id="pUser" disabled>
+    <label class="lbl" for="pEmail">Email address</label>
+    <input class="inp" id="pEmail" name="email" type="email" autocomplete="email" required>
+    <label class="lbl" for="pPhone">Mobile number</label>
+    <input class="inp" id="pPhone" name="phone" type="tel" placeholder="09XXXXXXXXX" pattern="09[0-9]{9}" title="Enter an 11-digit Philippine mobile number starting with 09" autocomplete="tel" required>
+    <div class="opt" data-opt="address" hidden><label class="lbl" for="pAddress">Home address</label><input class="inp" id="pAddress" name="address" autocomplete="street-address"></div>
+    <div class="opt" data-opt="dob" hidden><label class="lbl" for="pDob">Date of birth</label><input class="inp" id="pDob" name="dob" type="date"></div>
+    <div class="opt" data-opt="sex" hidden><label class="lbl" for="pSex">Sex</label><select class="inp" id="pSex" name="sex"><option value="">Select sex</option><option>Male</option><option>Female</option><option>Prefer not to say</option></select></div>
+    <div class="fa"><button class="btn ghost" type="button" id="personalReset">Reset</button><button class="btn" type="submit">Save changes</button></div>
+  </form>
+</section>
+
+<!-- ============ PASSWORD & SECURITY ============ -->
+<section id="security" class="screen" hidden>
+  <div class="top"><button class="ib pl" data-go="profile" aria-label="Back"><i data-i="chev" style="transform:scaleX(-1)"></i></button><h2>Password &amp; Security</h2><span></span></div>
+  <div class="ph"><p class="eyebrow">ACCOUNT</p><h1>Password &amp; security.</h1><p class="sub">Change your password and manage this session.</p></div>
+  <form id="passwordForm" class="card fm">
+    <label class="lbl" for="curPw">Current password</label>
+    <input class="inp" id="curPw" type="password" autocomplete="current-password" required>
+    <label class="lbl" for="newPw">New password</label>
+    <input class="inp" id="newPw" type="password" minlength="8" placeholder="At least 8 characters" autocomplete="new-password" required>
+    <label class="lbl" for="newPw2">Confirm new password</label>
+    <input class="inp" id="newPw2" type="password" minlength="8" autocomplete="new-password" required>
+    <label class="consent"><input type="checkbox" id="showPw"> Show passwords</label>
+    <button class="btn" type="submit">Update password</button>
+  </form>
+  <div class="card fm sess">
+    <b>This device</b>
+    <p class="sub">You are signed in on this device. Log out if you are using a shared computer.</p>
+    <button class="out" type="button" id="secLogout">Log out of this device</button>
+  </div>
+  <div class="note fm"><b>Security tips</b><span>Use a password you don’t use anywhere else, and never share it with anyone, including infirmary staff.</span></div>
+</section>
+
+</div>
+
+<nav id="nav" hidden>
+  <div class="brand"><span class="mark"><i data-i="plus"></i></span><div><strong>MIASCS</strong><small>Montalban Infirmary</small></div></div>
+  <div class="grp">PATIENT WORKSPACE</div>
+  <button data-go="home"><i data-i="home"></i><span>Home</span></button>
+  <button data-go="appointments"><i data-i="cal"></i><span>Appointments</span></button>
+  <button data-go="records"><i data-i="records"></i><span>Records</span></button>
+  <button class="dk" data-go="certificates"><i data-i="file"></i><span>Certificates</span></button>
+  <button class="dk" data-go="notifications"><i data-i="bell"></i><span>Notifications</span><b class="nd" id="navDot" hidden></b></button>
+  <button data-go="profile"><i data-i="user"></i><span>Profile</span></button>
+  <div class="navtag">Quality care.<br>Closer to you.</div>
+  <button class="dk lo" id="navLogout" type="button"><i data-i="out"></i><span>Log out</span></button>
+</nav>
+
+<dialog id="detailDialog" aria-labelledby="dtTitle">
+  <div class="dh"><b id="dtTitle">Appointment details</b><button class="ib" type="button" id="dtClose" aria-label="Close"><i data-i="x"></i></button></div>
+  <div id="dtBody"></div>
+</dialog>
+
+<dialog id="reschedDialog" aria-labelledby="rsTitle">
+  <div class="dh"><b id="rsTitle">Reschedule appointment</b><button class="ib" type="button" id="rsClose" aria-label="Close"><i data-i="x"></i></button></div>
+  <form id="reschedForm">
+    <p class="sub" id="rsFor"></p>
+    <label class="lbl" for="rsDate">New date</label>
+    <input class="inp" id="rsDate" type="date" required>
+    <label class="lbl" for="rsTime">New time</label>
+    <input class="inp" id="rsTime" type="time" required>
+    <button class="btn" type="submit">Save new schedule</button>
+  </form>
+</dialog>
+
+<div id="toast" role="status"></div>
+<script type="module" src="script.js"></script>
+</body>
+</html>

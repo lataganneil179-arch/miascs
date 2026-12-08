@@ -3,7 +3,7 @@ const configuredApiUrl = env.VITE_API_URL?.trim();
 const API_URL = (
   configuredApiUrl ||
   (env.DEV || ["localhost", "127.0.0.1"].includes(location.hostname)
-    ? "http://127.0.0.1:8001"
+    ? "http://127.0.0.1:8000"
     : "")
 ).replace(/\/+$/, "");
 
