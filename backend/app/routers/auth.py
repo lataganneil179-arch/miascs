@@ -1,13 +1,23 @@
 """Sign in, registration and account lookup."""
 
+from datetime import datetime, timedelta, timezone
+
+from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, HTTPException, Request, status
 from google.auth.exceptions import GoogleAuthError
 from google.api_core.exceptions import GoogleAPICallError
 
 from ..accounts import find_patient, register_patient
 from ..config import get_settings
+from ..emailer import hash_code, make_code, send_code
 from ..ratelimit import LoginThrottle
-from ..schemas import LoginRequest, LoginResponse, RegisterRequest
+from ..schemas import (
+    LoginRequest,
+    LoginResponse,
+    RegisterRequest,
+    ResendCodeRequest,
+    VerifyEmailRequest,
+)
 from ..security import create_token, hash_password, verify_password
 from ..serializers import patient_out
 
@@ -20,12 +30,34 @@ _throttle = LoginThrottle(window_seconds=_settings.login_window_seconds)
 # reveal which emails/usernames are registered.
 _DUMMY_HASH = hash_password("not-a-real-password")
 
+DISPOSABLE_DOMAINS = {
+    "mailinator.com", "10minutemail.com", "guerrillamail.com",
+    "tempmail.com", "yopmail.com", "trashmail.com", "sharklasers.com",
+}
+
 
 def _database_unavailable() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Patient database unavailable. Check the Firebase service-account credentials.",
     )
+
+
+def _issue_code(snapshot, email: str) -> None:
+    code = make_code()
+    snapshot.reference.update({
+        "email_verified": False,
+        "verify_hash": hash_code(code),
+        "verify_expires": datetime.now(timezone.utc) + timedelta(minutes=10),
+        "verify_attempts": 0,
+    })
+    try:
+        send_code(email, code)
+    except Exception as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Account created, but we couldn't send the verification email. Use 'Resend code'.",
+        ) from error
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -61,6 +93,12 @@ def login(payload: LoginRequest, request: Request) -> LoginResponse:
             detail="This account is deactivated. Contact the infirmary for assistance.",
         )
 
+    if data.get("email_verified", True) is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email first. Check your inbox for the 6-digit code.",
+        )
+
     if data.get("role", "patient") != "patient":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -75,23 +113,64 @@ def login(payload: LoginRequest, request: Request) -> LoginResponse:
     )
 
 
-@router.post("/register", response_model=LoginResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest) -> LoginResponse:
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest) -> dict:
+    # Reject emails whose domain can't receive mail, and throwaway domains.
     try:
-        patient_id, record = register_patient(
+        email = validate_email(payload.email, check_deliverability=True).normalized.lower()
+    except EmailNotValidError as error:
+        raise HTTPException(status_code=400, detail=f"Invalid email: {error}") from error
+    if email.split("@")[1] in DISPOSABLE_DOMAINS:
+        raise HTTPException(status_code=400, detail="Please use a real email address.")
+
+    try:
+        register_patient(
             name=payload.name,
-            email=payload.email,
+            email=email,
             username=payload.username,
             phone=payload.phone,
             password=payload.password,
         )
+        snapshot = find_patient("email", email)
     except (GoogleAPICallError, GoogleAuthError) as error:
         raise _database_unavailable() from error
-    return LoginResponse(
-        token=create_token(patient_id, "patient"),
-        patient=patient_out(patient_id, record),
-        role="patient",
-    )
+
+    _issue_code(snapshot, email)
+    return {"requiresVerification": True, "email": email}
+
+
+@router.post("/verify-email")
+def verify_email(payload: VerifyEmailRequest) -> dict[str, bool]:
+    snapshot = find_patient("email", payload.email)
+    data = (snapshot.to_dict() or {}) if snapshot is not None else {}
+    if snapshot is None or not data.get("verify_hash"):
+        raise HTTPException(status_code=400, detail="Invalid or already-used code.")
+
+    attempts = int(data.get("verify_attempts", 0))
+    if attempts >= 5:
+        raise HTTPException(status_code=429, detail="Too many attempts. Request a new code.")
+    if datetime.now(timezone.utc) > data["verify_expires"]:
+        raise HTTPException(status_code=400, detail="Code expired. Request a new one.")
+    if hash_code(payload.code) != data["verify_hash"]:
+        snapshot.reference.update({"verify_attempts": attempts + 1})
+        raise HTTPException(status_code=400, detail="Incorrect code.")
+
+    snapshot.reference.update({"email_verified": True, "verify_hash": None})
+    return {"ok": True}
+
+
+@router.post("/resend-code")
+def resend_code(payload: ResendCodeRequest) -> dict[str, bool]:
+    key = f"resend:{payload.email}"
+    _throttle.ensure_allowed(key, 3)
+    _throttle.record_failure(key)  # counts every request toward the limit
+
+    snapshot = find_patient("email", payload.email)
+    data = (snapshot.to_dict() or {}) if snapshot is not None else {}
+    # Same response either way so emails can't be enumerated.
+    if snapshot is not None and data.get("email_verified", True) is False:
+        _issue_code(snapshot, payload.email)
+    return {"ok": True}
 
 
 @router.post("/logout")

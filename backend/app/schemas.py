@@ -73,6 +73,14 @@ class RegisterRequest(ApiModel):
             raise ValueError("Password must be at most 72 bytes")
         return value
 
+class VerifyEmailRequest(ApiModel):
+    email: Email
+    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{6}$")]
+
+
+class ResendCodeRequest(ApiModel):
+    email: Email
+
 
 class PatientOut(ApiModel):
     id: str
