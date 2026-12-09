@@ -10,7 +10,7 @@ const API_URL = (
     configuredApiUrl || (
         viteEnv.DEV || ["localhost", "127.0.0.1"].includes(location.hostname)
             ? "http://127.0.0.1:8000"
-            : ""
+            : "https://miascs.onrender.com"
     )
 ).replace(/\/+$/, "");
 
@@ -632,6 +632,77 @@ async function refreshPortalData(notify = false) {
 }
 
 // 12. NEXT APPOINTMENT + QUEUE STATUS
+// Scheduled time of an appointment as a timestamp (handles "23:14" and "11:14 PM").
+const scheduledTime = a => {
+    if (!a) return NaN;
+    const m = /^(\d{1,2}):(\d{2})\s*([AP]M)?/i.exec(String(a.time || '').trim());
+    if (!m) return NaN;
+    let h = Number(m[1]);
+    const ap = m[3]?.toUpperCase();
+    if (ap === 'PM' && h < 12) h += 12;
+    if (ap === 'AM' && h === 12) h = 0;
+    const [y, mo, d] = String(a.date).slice(0, 10).split('-').map(Number);
+    return new Date(y, mo - 1, d, h, Number(m[2])).getTime();
+};
+
+const fmtCountdown = ms => {
+    const t = Math.max(Math.floor(ms / 1000), 0);
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    const mm = String(m).padStart(2, '0'), ss = String(s).padStart(2, '0');
+    return h ? `${h}:${mm}:${ss}` : `${m}:${ss}`;
+};
+
+let waitTimer = null;
+let readySince = null;
+let readyKey = null;
+
+const fmtClock = ms => {
+    const total = Math.floor(Math.abs(ms) / 1000);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+};
+
+const stopWaitCountdown = () => {
+    clearInterval(waitTimer);
+    waitTimer = null;
+};
+
+let waitAnchor = { sig: null, target: NaN };
+
+const startWaitCountdown = ({ estimatedAt, scheduledAt, isTurn, key, sig }) => {
+    stopWaitCountdown();
+    const el = $('#estWait');
+    if (!el) return;
+
+    if (readyKey !== key) { readyKey = key; readySince = null; }
+
+    // Fix the target until the queue or the appointment really changes.
+    if (waitAnchor.sig !== sig) {
+        const fresh = estimatedAt ? new Date(estimatedAt).getTime() : NaN;
+        const candidates = [fresh, scheduledAt].filter(n => !isNaN(n));
+        waitAnchor = { sig, target: candidates.length ? Math.max(...candidates) : NaN };
+    }
+    const target = waitAnchor.target;
+
+    const tick = () => {
+        const now = Date.now();
+        const timeUp = !isNaN(target) && target <= now;
+
+        if (timeUp || (isTurn && isNaN(target))) {
+            if (readySince === null) readySince = isNaN(target) ? now : target;
+            el.textContent = `Ready · +${fmtClock(now - readySince)}`;
+            el.classList.add('ready');
+            return;
+        }
+
+        el.classList.remove('ready');
+        readySince = null;
+        if (!isNaN(target)) el.textContent = fmtCountdown(target - now);
+    };
+
+    tick();
+    waitTimer = setInterval(tick, 1000);
+};
+
 function renderNext() {
     const a = appointments
         .filter(appointment => ['pending', 'confirmed'].includes(appointment.status))
@@ -669,6 +740,9 @@ function renderNext() {
     const yourNumber = Number(pick('yourNumber', 'your_number') || 0);
     const ahead = Number(pick('patientsAhead', 'patients_ahead') || 0);
     const wait = Number(pick('estimatedWaitMins', 'estimated_wait_mins') || 0);
+    const estimatedAt = pick('estimatedAt', 'estimated_at');
+    const scheduledAt = a && q.department === a.department ? scheduledTime(a) : NaN;
+    const due = isNaN(scheduledAt) || scheduledAt <= Date.now();
 
     const note = isPending
         ? 'Waiting for admin confirmation.'
@@ -676,8 +750,8 @@ function renderNext() {
         ? 'The queue is not live right now.'
         : !hasTicket
         ? 'Book an appointment to get a queue number.'
-        : ahead === 0
-        ? "It's your turn. Please proceed to the clinic."
+        : ahead === 0 && due
+        ? "You're ready. Please wait for the admin to call you."
         : ahead <= 3
         ? "You're next soon!"
         : 'Please wait to be called.';
@@ -690,12 +764,24 @@ function renderNext() {
         <div class="qrow">
             <div><small>Now Serving</small><b>${live ? '#' + nowServing : '—'}</b></div>
             <div><small>Your Number</small><b>${hasTicket && yourNumber ? '#' + yourNumber : '—'}</b></div>
-            <div class="est"><small>Est. Wait</small><b>${live && hasTicket ? (wait ? '≈ ' + wait + ' min' : 'Now') : '—'}</b></div>
+            <div class="est"><small>Est. Wait</small><b id="estWait">${live && hasTicket ? (ahead === 0 ? 'Ready' : wait ? '≈ ' + wait + ' min' : 'Now') : '—'}</b></div>
         </div>
         <div class="qnote"><i data-i="mega"></i>${escapeHtml(note)}</div>
     `;
 
     icons();
+
+    if (live && hasTicket) {
+        startWaitCountdown({
+            estimatedAt,
+            scheduledAt,
+            isTurn: ahead === 0,
+            key: yourNumber,
+            sig: `${yourNumber}:${nowServing}:${ahead}:${a?.id}:${a?.date}:${a?.time}`
+        });
+    } else {
+        stopWaitCountdown();
+    }
 }
 
 // 13. BOOKING
@@ -1248,6 +1334,9 @@ function doLogout() {
     certificateRequests = [];
     announcements = [];
     queue = null;
+    stopWaitCountdown();                         
+    waitAnchor = { sig: null, target: NaN };     
+    readySince = null;                           
     renderList();
     renderCertificateRequests();
     $('#bookingForm').hidden = true;

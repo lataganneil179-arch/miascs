@@ -128,16 +128,16 @@ def main() -> None:
     for index, payload in enumerate(announcements, start=1):
         client.collection("announcements").document(f"an_{index:03d}").set(payload, merge=True)
 
-    client.collection("queues").document("dept_general").set(
-        {
-            "department": "General Medicine",
-            "now_serving": 12,
-            "last_issued": 15,
-            "avg_service_minutes": 7,
-            "is_live": True,
-        },
-        merge=True,
-    )
+    for doc_id, payload in departments:
+        queue_ref = client.collection("queues").document(doc_id)
+        if not queue_ref.get().exists:  # never reset a running queue
+            queue_ref.set({
+                "department": payload["name"],
+                "now_serving": 0,
+                "last_issued": 0,
+                "avg_service_minutes": 7,
+                "is_live": True,
+            })
 
     client.collection("settings").document("nurse_on_duty").set(
         {

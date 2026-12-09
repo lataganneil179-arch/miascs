@@ -92,6 +92,8 @@ select.inp{appearance:auto}
 .qrow small{display:block;font-size:11px;color:#4d6b69}
 .qrow b{display:block;font-size:30px;font-weight:800;color:var(--p2);line-height:1.15;margin-top:2px}
 .qrow .est b{font-size:20px;margin-top:8px}
+.qrow .est b{white-space:nowrap}
+#estWait.ready{color:#b45309;font-size:15px;margin-top:11px}
 .qnote{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px;padding:11px 12px;border-radius:12px;background:#fff;font-size:12.5px;font-weight:600;color:var(--p2);text-align:center}
 .qnote i{font-size:18px}
 .qa{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}

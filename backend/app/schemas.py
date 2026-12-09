@@ -212,7 +212,7 @@ class AdminQueueOut(ApiModel):
     last_issued: int = 0
     avg_service_minutes: int = 7
     is_live: bool = True
-
+    estimated_at: str | None = None 
 
 class AdminDashboardOut(ApiModel):
     total_patients: int
