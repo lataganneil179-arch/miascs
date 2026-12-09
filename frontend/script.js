@@ -652,6 +652,13 @@ const fmtCountdown = ms => {
     return h ? `${h}:${mm}:${ss}` : `${m}:${ss}`;
 };
 
+const fmtWait = ms => {
+    const mins = Math.max(Math.ceil(ms / 60000), 1);
+    if (mins < 60) return `≈ ${mins} min`;
+    const h = Math.floor(mins / 60), m = mins % 60;
+    return m ? `≈ ${h} hr ${m} min` : `≈ ${h} hr`;
+};
+
 let waitTimer = null;
 let readySince = null;
 let readyKey = null;
@@ -696,7 +703,7 @@ const startWaitCountdown = ({ estimatedAt, scheduledAt, isTurn, key, sig }) => {
 
         el.classList.remove('ready');
         readySince = null;
-        if (!isNaN(target)) el.textContent = fmtCountdown(target - now);
+        if (!isNaN(target)) el.textContent = fmtWait(target - now);
     };
 
     tick();
@@ -741,7 +748,8 @@ function renderNext() {
     const ahead = Number(pick('patientsAhead', 'patients_ahead') || 0);
     const wait = Number(pick('estimatedWaitMins', 'estimated_wait_mins') || 0);
     const estimatedAt = pick('estimatedAt', 'estimated_at');
-    const scheduledAt = a && q.department === a.department ? scheduledTime(a) : NaN;
+    const ticketAppt = appointments.find(x => x.status === 'confirmed' && Number(x.queueNumber) === yourNumber) || a;
+    const scheduledAt = scheduledTime(ticketAppt);
     const due = isNaN(scheduledAt) || scheduledAt <= Date.now();
 
     const note = isPending
@@ -1365,7 +1373,7 @@ const refreshWhenVisible = () => {
 
 document.addEventListener('visibilitychange', refreshWhenVisible);
 window.addEventListener('focus', refreshWhenVisible);
-setInterval(refreshWhenVisible, 60_000);
+setInterval(refreshWhenVisible, 15_000);
 
 // 22. CERTIFICATE REQUESTS
 $('#certificateForm').addEventListener('submit', async event => {
