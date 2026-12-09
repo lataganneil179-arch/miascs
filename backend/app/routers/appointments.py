@@ -2,6 +2,9 @@
 
 Booking and rescheduling run inside Firestore transactions so that queue
 numbers are never duplicated and a doctor's time slot can't be double-booked.
+
+Rescheduling sends the visit back to "pending" (and clears its queue number)
+so an administrator has to confirm the new schedule again.
 """
 
 from datetime import datetime, timezone
@@ -12,7 +15,6 @@ from google.cloud import firestore
 
 from ..deps import CurrentUser, ensure_owner, get_current_user
 from ..firebase import db, query_equals
-from ..queueing import department_queue_key, issue_ticket
 from ..schemas import AppointmentCreate, AppointmentOut, AppointmentUpdate
 from ..serializers import (
     appointment_out,
@@ -85,25 +87,25 @@ def _reschedule_txn(
     if data.get("status") not in {"pending", "confirmed"}:
         raise _bad_request("Only pending or confirmed visits can be rescheduled")
 
+    if date_key == data.get("date_key") and slot == data.get("time"):
+        raise _bad_request("Choose a different date or time to reschedule")
+
     if _slot_taken(transaction, data.get("doctor_id", ""), date_key, slot, exclude_id=reference.id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="That time slot is already booked. Please choose another.",
         )
 
+    # The new schedule needs the administrator's approval again. The old queue
+    # ticket is released; a new one is issued when the visit is confirmed.
     updates: dict[str, Any] = {
         "date": scheduled,
         "date_key": date_key,
         "time": slot,
+        "status": "pending",
+        "queue_number": None,
         "updated_at": datetime.now(timezone.utc),
     }
-    if date_key != data.get("date_key") and data.get("status") == "confirmed":
-        updates["queue_number"] = issue_ticket(
-            transaction,
-            date_key,
-            department_queue_key(data),
-            data.get("department_id"),
-        )
 
     transaction.update(reference, updates)
     return {**data, **updates}

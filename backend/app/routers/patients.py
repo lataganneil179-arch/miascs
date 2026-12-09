@@ -2,17 +2,21 @@
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, field_validator
 
 from ..accounts import update_profile
+from ..config import get_settings
 from ..deps import CurrentUser, get_current_user
 from ..firebase import db, query_equals
+from ..ratelimit import LoginThrottle
 from ..schemas import (
     CertificateRequestCreate,
     PatientCertificateOut,
     PatientOut,
     ProfileUpdate,
 )
+from ..security import hash_password, verify_password
 from ..serializers import patient_out, to_iso
 
 router = APIRouter(prefix="/api", tags=["patients"])
@@ -38,6 +42,53 @@ def update_me(
     changes = payload.model_dump(exclude_none=True)
     data = update_profile(user.id, changes)
     return patient_out(user.id, data)
+
+
+PATIENTS_COLLECTION = "patients"
+
+_settings = get_settings()
+_password_throttle = LoginThrottle(window_seconds=_settings.login_window_seconds)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=72)
+    new_password: str = Field(min_length=8, max_length=72)
+
+    @field_validator("new_password")
+    @classmethod
+    def _fits_bcrypt(cls, value: str) -> str:
+        # Same rule as registration: bcrypt only uses the first 72 bytes.
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes")
+        return value
+
+
+@router.post("/me/password")
+def change_password(
+    payload: PasswordChange, user: CurrentUser = Depends(get_current_user)
+) -> dict[str, bool]:
+    key = f"password-change:{user.id}"
+    _password_throttle.ensure_allowed(key, _settings.login_max_attempts)
+
+    reference = db().collection(PATIENTS_COLLECTION).document(user.id)
+    snapshot = reference.get()
+    stored_hash = ((snapshot.to_dict() or {}).get("password_hash") or "") if snapshot.exists else ""
+
+    if not stored_hash or not verify_password(payload.current_password, stored_hash):
+        _password_throttle.record_failure(key)
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+
+    if verify_password(payload.new_password, stored_hash):
+        raise HTTPException(status_code=400, detail="New password must be different from the current one")
+
+    reference.update(
+        {
+            "password_hash": hash_password(payload.new_password),
+            "password_changed_at": datetime.now(timezone.utc),
+        }
+    )
+    _password_throttle.clear(key)
+    return {"ok": True}
 
 
 @router.get(

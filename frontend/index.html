@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b6b5f">
 <title>MIASCS – Montalban Infirmary</title>
+<link rel="icon" type="image/png" href="logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -22,7 +23,7 @@
 <div id="app">
 
 <section id="login" class="screen">
-  <div class="logo"><b><i data-i="plus"></i></b>MIASCS</div>
+  <div class="logo"><img src="logo.png" alt="MIASCS" class="logo-img"></div>
   <p class="eyebrow">MONTALBAN INFIRMARY</p>
   <h1>Care starts here.</h1>
   <p class="sub">Log in to book your visit and stay connected to Montalban Infirmary.</p>
@@ -38,7 +39,7 @@
 
 <section id="register" class="screen" hidden>
   <div class="top"><button class="ib pl" data-go="login" aria-label="Back to login">←</button><h2>Create Account</h2><span></span></div>
-  <div class="logo"><b><i data-i="plus"></i></b>MIASCS</div>
+  <div class="logo"><img src="logo.png" alt="MIASCS" class="logo-img"></div>
   <p class="eyebrow">PATIENT REGISTRATION</p>
   <h1>Join MIASCS.</h1>
   <p class="sub">Create a patient account to manage your infirmary visits.</p>
@@ -71,7 +72,7 @@
 <!-- ============ HOME ============ -->
 <section id="home" class="screen" hidden>
   <div class="top hometop">
-    <div class="brand"><span class="mk"><i data-i="plus"></i></span><div><b>Montalban Infirmary</b><small>Appointment and<br>Smart Care System</small></div></div>
+    <div class="brand"><img src="logo.png" alt="" class="logo-img sm"><div><b>Montalban Infirmary</b><small>Appointment and<br>Smart Care System</small></div></div>
     <div class="hbtn">
       <button class="ib refresh" id="refreshHome" type="button" aria-label="Refresh dashboard" title="Refresh dashboard"><i data-i="refresh"></i><span class="rl">Refresh</span></button>
       <button class="ib" type="button" data-go="notifications" aria-label="Notifications" title="Notifications"><i data-i="bell"></i><span class="dot" id="bellDot" hidden></span></button>
@@ -216,7 +217,7 @@
     <label class="lbl" for="curPw">Current password</label>
     <input class="inp" id="curPw" type="password" autocomplete="current-password" required>
     <label class="lbl" for="newPw">New password</label>
-    <input class="inp" id="newPw" type="password" minlength="8" placeholder="At least 8 characters" autocomplete="new-password" required>
+    <input class="inp" id="newPw" type="password" minlength="8" maxlength="72" placeholder="At least 8 characters" autocomplete="new-password" required>
     <label class="lbl" for="newPw2">Confirm new password</label>
     <input class="inp" id="newPw2" type="password" minlength="8" autocomplete="new-password" required>
     <label class="consent"><input type="checkbox" id="showPw"> Show passwords</label>
@@ -233,7 +234,7 @@
 </div>
 
 <nav id="nav" hidden>
-  <div class="brand"><span class="mark"><i data-i="plus"></i></span><div><strong>MIASCS</strong><small>Montalban Infirmary</small></div></div>
+  <div class="brand"><img src="logo.png" alt="" class="logo-img sm"><div><strong>MIASCS</strong><small>Montalban Infirmary</small></div></div>
   <div class="grp">PATIENT WORKSPACE</div>
   <button data-go="home"><i data-i="home"></i><span>Home</span></button>
   <button data-go="appointments"><i data-i="cal"></i><span>Appointments</span></button>
@@ -254,6 +255,7 @@
   <div class="dh"><b id="rsTitle">Reschedule appointment</b><button class="ib" type="button" id="rsClose" aria-label="Close"><i data-i="x"></i></button></div>
   <form id="reschedForm">
     <p class="sub" id="rsFor"></p>
+    <div class="note"><b>Needs clinic approval</b><span>Your visit goes back to Pending until the clinic confirms the new schedule. Your current queue number is released.</span></div>
     <label class="lbl" for="rsDate">New date</label>
     <input class="inp" id="rsDate" type="date" required>
     <label class="lbl" for="rsTime">New time</label>

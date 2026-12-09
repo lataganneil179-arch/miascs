@@ -18,7 +18,7 @@ const API_URL = (
 const PROFILE_ENDPOINT = '/api/me';            // PATCH
 const PASSWORD_ENDPOINT = '/api/me/password';  // POST
 // Set the infirmary's number (e.g. '+63 2 1234 5678') to make "Contact Us" dial it.
-const CLINIC_PHONE = '+63 6 6668 1370';
+const CLINIC_PHONE = '+639 7504 39093';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -849,7 +849,7 @@ $('#reschedForm').addEventListener('submit', async event => {
         $('#reschedDialog').close();
         renderList();
         loadQueue().catch(() => {});
-        toast('Appointment rescheduled.');
+        toast('Rescheduled. Waiting for the clinic to confirm your new schedule.');
     } catch (error) {
         console.error('Reschedule error:', error);
         toast(networkMessage(error, 'Unable to reschedule appointment.'));
