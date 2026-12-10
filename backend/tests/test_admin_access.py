@@ -18,6 +18,7 @@ from app.routers.admin import (
     delete_certificate_request,
     delete_doctor,
     delete_patient,
+    list_patients,
     update_appointment_message,
     update_certificate_status,
 )
@@ -86,6 +87,43 @@ def make_request() -> Request:
 
 
 class AdminAccessTests(unittest.TestCase):
+    def test_admin_patient_list_excludes_unverified_emails(self) -> None:
+        snapshots = [
+            SimpleNamespace(
+                id="unverified",
+                to_dict=lambda: {
+                    "role": "patient",
+                    "email_verified": False,
+                    "name": "Unverified Patient",
+                },
+            ),
+            SimpleNamespace(
+                id="verified",
+                to_dict=lambda: {
+                    "role": "patient",
+                    "email_verified": True,
+                    "name": "Verified Patient",
+                },
+            ),
+            SimpleNamespace(
+                id="legacy",
+                to_dict=lambda: {"role": "patient", "name": "Legacy Patient"},
+            ),
+            SimpleNamespace(
+                id="administrator",
+                to_dict=lambda: {"role": "administrator", "name": "Admin"},
+            ),
+        ]
+        collection = Mock()
+        collection.limit.return_value.stream.return_value = snapshots
+        client = Mock()
+        client.collection.return_value = collection
+
+        with patch("app.routers.admin.db", return_value=client):
+            patients = list_patients()
+
+        self.assertEqual({patient.id for patient in patients}, {"verified", "legacy"})
+
     def test_patient_count_excludes_admin_records(self) -> None:
         with (
             patch("app.accounts.db", return_value=FakeDatabase()),

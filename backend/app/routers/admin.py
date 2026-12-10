@@ -144,6 +144,8 @@ def list_patients(_: CurrentUser = Depends(get_admin_user)) -> list[AdminPatient
         data = snapshot.to_dict() or {}
         if data.get("role", "patient") != "patient":
             continue
+        if data.get("email_verified", True) is False:
+            continue
         patients.append(
             AdminPatientOut(
                 id=snapshot.id,
