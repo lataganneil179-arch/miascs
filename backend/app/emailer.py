@@ -31,7 +31,8 @@ def send_code(to: str, code: str) -> None:
 
     with smtplib.SMTP(
         os.environ["SMTP_HOST"],
-        int(os.environ["SMTP_PORT"])
+        int(os.environ["SMTP_PORT"]),
+        timeout=10,
     ) as server:
         server.starttls()
         server.login(

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from starlette.requests import Request
 
 from app.accounts import count_patient_accounts
@@ -22,7 +22,7 @@ from app.routers.admin import (
 )
 from app.routers.appointments import _slot_taken, create_appointment
 from app.routers.patients import create_certificate_request
-from app.routers.auth import verify_email
+from app.routers.auth import register, verify_email
 from app.queueing import _rollover_updates, issue_ticket
 from app.schemas import (
     AdminAppointmentOut,
@@ -33,6 +33,7 @@ from app.schemas import (
     AdminLoginRequest,
     AppointmentCreate,
     CertificateRequestCreate,
+    RegisterRequest,
     VerifyEmailRequest,
 )
 from app.security import hash_password, password_strength_error
@@ -115,6 +116,35 @@ class AdminAccessTests(unittest.TestCase):
         self.assertTrue(updates["email_verified"])
         self.assertIsNone(updates["verify_hash"])
         self.assertEqual(result, {"ok": True})
+
+    def test_registration_schedules_verification_email_in_background(self) -> None:
+        email = "patient.test@example.com"
+        snapshot = Mock()
+        background_tasks = BackgroundTasks()
+        payload = RegisterRequest(
+            name="Test Patient",
+            email=email,
+            username="patient.test",
+            phone="09123456789",
+            password="StrongP@ssword123",
+        )
+
+        with (
+            patch(
+                "app.routers.auth.validate_email",
+                return_value=SimpleNamespace(normalized=email),
+            ),
+            patch("app.routers.auth.register_patient"),
+            patch("app.routers.auth.find_patient", return_value=snapshot),
+            patch("app.routers.auth.make_code", return_value="123456"),
+        ):
+            result = register(payload, background_tasks)
+
+        self.assertEqual(result, {"requiresVerification": True, "email": email})
+        self.assertEqual(len(background_tasks.tasks), 1)
+        task = background_tasks.tasks[0]
+        self.assertEqual(task.args[0], email)
+        self.assertEqual(task.args[1], "123456")
 
     def test_certificate_request_uses_authenticated_patient_id(self) -> None:
         reference = Mock(id="certificate-123")

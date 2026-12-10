@@ -1158,7 +1158,7 @@ $('#registerForm').addEventListener('submit', async e => {
         pendingVerificationEmail = String(result.email || patientData.email).trim().toLowerCase();
         $('#verifyEmailText').textContent = pendingVerificationEmail;
         $('#verifyCode').value = '';
-        toast('Verification code sent to your email.');
+        toast('Account created. Check your email shortly for the verification code.');
         form.reset();
         go('verify-email');
 

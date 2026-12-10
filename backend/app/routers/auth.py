@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 from email_validator import EmailNotValidError, validate_email
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from google.auth.exceptions import GoogleAuthError
 from google.api_core.exceptions import GoogleAPICallError
 
@@ -43,7 +43,7 @@ def _database_unavailable() -> HTTPException:
     )
 
 
-def _issue_code(snapshot, email: str) -> None:
+def _prepare_code(snapshot) -> str:
     code = make_code()
 
     snapshot.reference.update({
@@ -52,6 +52,11 @@ def _issue_code(snapshot, email: str) -> None:
         "verify_expires": datetime.now(timezone.utc) + timedelta(minutes=10),
         "verify_attempts": 0,
     })
+    return code
+
+
+def _issue_code(snapshot, email: str) -> None:
+    code = _prepare_code(snapshot)
 
     try:
         send_code(email, code)
@@ -121,7 +126,7 @@ def login(payload: LoginRequest, request: Request) -> LoginResponse:
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest) -> dict:
+def register(payload: RegisterRequest, background_tasks: BackgroundTasks) -> dict:
     # Reject emails whose domain can't receive mail, and throwaway domains.
     try:
         email = validate_email(payload.email, check_deliverability=True).normalized.lower()
@@ -142,7 +147,8 @@ def register(payload: RegisterRequest) -> dict:
     except (GoogleAPICallError, GoogleAuthError) as error:
         raise _database_unavailable() from error
 
-    _issue_code(snapshot, email)
+    code = _prepare_code(snapshot)
+    background_tasks.add_task(send_code, email, code)
     return {"requiresVerification": True, "email": email}
 
 
