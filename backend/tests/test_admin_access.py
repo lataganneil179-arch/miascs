@@ -17,11 +17,12 @@ from app.routers.admin import (
     delete_announcement,
     delete_certificate_request,
     delete_doctor,
+    delete_patient,
     update_appointment_message,
     update_certificate_status,
 )
 from app.routers.appointments import _slot_taken, create_appointment
-from app.routers.patients import create_certificate_request
+from app.routers.patients import create_certificate_request, list_my_certificate_requests
 from app.routers.auth import register, verify_email
 from app.queueing import _rollover_updates, issue_ticket
 from app.schemas import (
@@ -161,6 +162,27 @@ class AdminAccessTests(unittest.TestCase):
         self.assertEqual(saved["patient_id"], "patient-123")
         self.assertEqual(saved["status"], "pending")
         self.assertEqual(result.id, "certificate-123")
+
+    def test_completed_certificate_is_returned_for_patient_history(self) -> None:
+        completed_at = datetime(2030, 1, 2, 10, 0, tzinfo=timezone.utc)
+        snapshot = Mock(id="certificate-123")
+        snapshot.to_dict.return_value = {
+            "certificate_type": "Medical Certificate",
+            "requested_at": completed_at,
+            "status": "completed",
+            "claim_date": "2030-01-02",
+            "completed_at": completed_at,
+        }
+        query = Mock()
+        query.limit.return_value.stream.return_value = [snapshot]
+
+        with patch("app.routers.patients.query_equals", return_value=query):
+            records = list_my_certificate_requests(
+                CurrentUser(id="patient-123", role="patient")
+            )
+
+        self.assertEqual(records[0].status, "completed")
+        self.assertEqual(records[0].completed_at, completed_at.isoformat())
 
     def test_admin_login_returns_admin_token_for_admin_account(self) -> None:
         password = "safe-test-password"
@@ -398,6 +420,69 @@ class AdminAccessTests(unittest.TestCase):
         reference.delete.assert_called_once()
         self.assertEqual(result, {"deleted": True})
 
+    def test_admin_delete_patient_removes_account_and_related_records(self) -> None:
+        patient_snapshot = Mock()
+        patient_snapshot.exists = True
+        patient_snapshot.to_dict.return_value = {
+            "role": "patient",
+            "email": "patient.test@example.com",
+            "username": "patient.test",
+        }
+        patient_reference = Mock()
+        patient_reference.get.return_value = patient_snapshot
+        client = Mock()
+        client.collection.return_value.document.return_value = patient_reference
+        batch = Mock()
+        client.batch.return_value = batch
+
+        appointment_ref = Mock()
+        certificate_ref = Mock()
+        appointment_doc = Mock(reference=appointment_ref)
+        certificate_doc = Mock(reference=certificate_ref)
+        appointment_query = Mock()
+        appointment_query.stream.return_value = [appointment_doc]
+        certificate_query = Mock()
+        certificate_query.stream.return_value = [certificate_doc]
+
+        email_reference = Mock(id="email-key")
+        email_reference.get.return_value.exists = True
+        email_reference.get.return_value.to_dict.return_value = {"patient_id": "patient-123"}
+        username_reference = Mock(id="username-key")
+        username_reference.get.return_value.exists = True
+        username_reference.get.return_value.to_dict.return_value = {"patient_id": "patient-123"}
+
+        with (
+            patch("app.routers.admin.db", return_value=client),
+            patch(
+                "app.routers.admin.query_equals",
+                side_effect=lambda name, **_: {
+                    "appointments": appointment_query,
+                    "certificate_requests": certificate_query,
+                }[name],
+            ),
+            patch("app.routers.admin.email_ref", return_value=email_reference),
+            patch("app.routers.admin.username_ref", return_value=username_reference),
+        ):
+            result = delete_patient(
+                "patient-123",
+                CurrentUser(id="admin-id", role="administrator"),
+            )
+
+        self.assertEqual(result, {"deleted": True})
+        self.assertEqual(batch.delete.call_count, 5)
+        self.assertEqual(batch.commit.call_count, 3)
+
+    def test_admin_cannot_delete_own_account(self) -> None:
+        with patch("app.routers.admin.db") as database:
+            with self.assertRaises(HTTPException) as raised:
+                delete_patient(
+                    "admin-id",
+                    CurrentUser(id="admin-id", role="administrator"),
+                )
+
+        database.assert_not_called()
+        self.assertEqual(raised.exception.status_code, 400)
+
     def test_admin_can_confirm_booking_status(self) -> None:
         self.assertEqual(
             AdminAppointmentStatusUpdate(status="confirmed").status,
@@ -557,6 +642,65 @@ class AdminAccessTests(unittest.TestCase):
         self.assertEqual(certificate_reference.update.call_args.args[0]["claim_date"], claim_date)
         self.assertEqual(result.claim_date, claim_date)
         self.assertEqual(result.status, "approved")
+
+    def test_admin_can_complete_approved_certificate_request(self) -> None:
+        certificate_snapshot = Mock()
+        certificate_snapshot.exists = True
+        certificate_snapshot.to_dict.return_value = {
+            "status": "approved",
+            "patient_id": "patient-123",
+            "claim_date": "2030-01-02",
+        }
+        certificate_reference = Mock()
+        certificate_reference.get.return_value = certificate_snapshot
+        patient_snapshot = Mock()
+        patient_snapshot.exists = True
+        patient_snapshot.to_dict.return_value = {"name": "Test Patient"}
+        client = Mock()
+
+        def collection(name: str) -> Mock:
+            collection_mock = Mock()
+            if name == "certificate_requests":
+                collection_mock.document.return_value = certificate_reference
+            else:
+                collection_mock.document.return_value.get.return_value = patient_snapshot
+            return collection_mock
+
+        client.collection.side_effect = collection
+        with patch("app.routers.admin.db", return_value=client):
+            result = update_certificate_status(
+                "certificate-123",
+                AdminCertificateStatusUpdate(status="completed"),
+                CurrentUser(id="admin-id", role="administrator"),
+            )
+
+        changes = certificate_reference.update.call_args.args[0]
+        self.assertEqual(changes["status"], "completed")
+        self.assertEqual(changes["completed_by"], "admin-id")
+        self.assertIn("completed_at", changes)
+        self.assertEqual(result.claim_date, "2030-01-02")
+        self.assertEqual(result.status, "completed")
+        self.assertTrue(result.completed_at)
+
+    def test_admin_cannot_complete_pending_certificate_request(self) -> None:
+        snapshot = Mock()
+        snapshot.exists = True
+        snapshot.to_dict.return_value = {"status": "pending", "patient_id": "patient-123"}
+        reference = Mock()
+        reference.get.return_value = snapshot
+        client = Mock()
+        client.collection.return_value.document.return_value = reference
+
+        with patch("app.routers.admin.db", return_value=client):
+            with self.assertRaises(HTTPException) as raised:
+                update_certificate_status(
+                    "certificate-123",
+                    AdminCertificateStatusUpdate(status="completed"),
+                    CurrentUser(id="admin-id", role="administrator"),
+                )
+
+        reference.update.assert_not_called()
+        self.assertEqual(raised.exception.status_code, 409)
 
     def test_admin_and_patient_api_dependencies_are_separate(self) -> None:
         patient = CurrentUser(id="patient-id", role="patient")

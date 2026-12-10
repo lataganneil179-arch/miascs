@@ -157,6 +157,12 @@ const fmtDateLong = value => {
         : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
+const fmtTimestampDate = value => {
+    const d = new Date(value);
+    return isNaN(d) ? fmtDateLong(value)
+        : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
 const fmtTime = value => {
     const m = /^(\d{1,2}):(\d{2})/.exec(value || '');
     if (!m || /[ap]m/i.test(value)) return value || '';
@@ -528,6 +534,7 @@ const certRow = request => `
     <div class="certificate-row">
         <div><b>${escapeHtml(request.certificateType)}</b><small>Requested: ${escapeHtml(request.requestedAt.slice(0, 10))}</small>
         ${request.claimDate ? `<small>Available to claim: ${escapeHtml(request.claimDate)}</small>` : ''}</div>
+        ${request.completedAt ? `<small>Completed: ${escapeHtml(fmtTimestampDate(request.completedAt))}</small>` : ''}</div>
         <span class="st ${request.status === 'rejected' ? 'x' : request.status === 'pending' ? 'pending' : ''}">${escapeHtml(request.status)}</span>
     </div>
 `;
@@ -556,6 +563,20 @@ function renderRecords() {
     const p = currentPatient || {};
     const name = p.name || p.username || 'Patient';
     const field = (label, value) => `<div><dt>${label}</dt><dd>${escapeHtml(value || '—')}</dd></div>`;
+    const visitHistory = [
+        ...completedVisits().map(appointment => ({
+            kind: 'appointment',
+            sortDate: `${appointment.date.slice(0, 10)}T${appointment.time}`,
+            appointment
+        })),
+        ...certificateRequests
+            .filter(request => request.status === 'completed')
+            .map(request => ({
+                kind: 'certificate',
+                sortDate: request.completedAt || request.claimDate || request.requestedAt,
+                request
+            }))
+    ].sort((a, b) => new Date(b.sortDate).getTime() - new Date(a.sortDate).getTime());
 
     $('#recSummary').innerHTML = `
         <div class="rs">
@@ -565,26 +586,34 @@ function renderRecords() {
         <dl>
             ${field('Email', p.email)}
             ${field('Mobile number', p.phone)}
-            ${field('Completed visits', String(completedVisits().length))}
+            ${field('Completed visits and certificates', String(visitHistory.length))}
             ${field('Certificate requests', String(certificateRequests.length))}
         </dl>
     `;
 
-    const visits = completedVisits();
-    $('#recVisitsCount').textContent = visits.length + (visits.length === 1 ? ' visit' : ' visits');
-    $('#recVisits').innerHTML = visits.length
-        ? visits.map(a => `
+    $('#recVisitsCount').textContent = `${visitHistory.length} record${visitHistory.length === 1 ? '' : 's'}`;
+    $('#recVisits').innerHTML = visitHistory.length
+        ? visitHistory.map(record => record.kind === 'appointment' ? `
             <div class="hrow">
-                <span class="dic"><i data-i="${deptIcon(a.department)}"></i></span>
+                <span class="dic"><i data-i="${deptIcon(record.appointment.department)}"></i></span>
                 <div class="hi">
-                    <b>${escapeHtml(a.department)}</b>
-                    <small>${escapeHtml(a.doctorName)} · ${escapeHtml(fmtDateLong(a.date))}, ${escapeHtml(fmtTime(a.time))}</small>
-                    ${a.adminMessage ? `<span class="hm">${escapeHtml(a.adminMessage)}</span>` : ''}
+                    <b>${escapeHtml(record.appointment.department)}</b>
+                    <small>${escapeHtml(record.appointment.doctorName)} · ${escapeHtml(fmtDateLong(record.appointment.date))}, ${escapeHtml(fmtTime(record.appointment.time))}</small>
+                    ${record.appointment.adminMessage ? `<span class="hm">${escapeHtml(record.appointment.adminMessage)}</span>` : ''}
+                </div>
+                <span class="st">Completed</span>
+            </div>
+        ` : `
+            <div class="hrow">
+                <span class="dic"><i data-i="file"></i></span>
+                <div class="hi">
+                    <b>Certificate collected</b>
+                    <small>${escapeHtml(record.request.certificateType)} · ${escapeHtml(record.request.completedAt ? fmtTimestampDate(record.request.completedAt) : fmtDateLong(record.request.claimDate || record.request.requestedAt))}</small>
                 </div>
                 <span class="st">Completed</span>
             </div>
         `).join('')
-        : '<p class="empty">No completed visits yet.</p>';
+        : '<p class="empty">No visit or certificate records yet.</p>';
 
     $('#recCerts').innerHTML = certificateRequests.length
         ? certificateRequests.map(certRow).join('')

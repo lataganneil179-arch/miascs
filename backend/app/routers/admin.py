@@ -10,7 +10,7 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.auth.exceptions import GoogleAuthError
 from google.cloud import firestore
 
-from ..accounts import count_patient_accounts, find_patient
+from ..accounts import count_patient_accounts, email_ref, find_patient, username_ref
 from ..config import get_settings
 from ..deps import CurrentUser, get_admin_user
 from ..firebase import db, query_equals
@@ -199,6 +199,65 @@ def set_patient_status(
         is_active=payload.is_active,
         created_at=to_iso(data.get("created_at")),
     )
+
+
+def _delete_patient_records(collection_name: str, patient_id: str) -> None:
+    client = db()
+    batch = client.batch()
+    batch_size = 0
+    for snapshot in query_equals(collection_name, patient_id=patient_id).stream(
+        retry=None, timeout=8
+    ):
+        batch.delete(snapshot.reference)
+        batch_size += 1
+        if batch_size == 400:
+            batch.commit()
+            batch = client.batch()
+            batch_size = 0
+    if batch_size:
+        batch.commit()
+
+
+@router.delete("/patients/{patient_id}")
+def delete_patient(
+    patient_id: str,
+    admin: CurrentUser = Depends(get_admin_user),
+) -> dict[str, bool]:
+    if patient_id == admin.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot delete your own account",
+        )
+
+    client = db()
+    patient_reference = client.collection("patients").document(patient_id)
+    snapshot = patient_reference.get()
+    if not snapshot.exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found")
+
+    data = snapshot.to_dict() or {}
+    if data.get("role", "patient") != "patient":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only patient accounts can be deleted here",
+        )
+
+    _delete_patient_records("appointments", patient_id)
+    _delete_patient_records("certificate_requests", patient_id)
+
+    batch = client.batch()
+    reservations = []
+    if data.get("email"):
+        reservations.append(email_ref(data["email"]))
+    if data.get("username"):
+        reservations.append(username_ref(data["username"]))
+    for reference in reservations:
+        reservation = reference.get()
+        if reservation.exists and (reservation.to_dict() or {}).get("patient_id") == patient_id:
+            batch.delete(reference)
+    batch.delete(patient_reference)
+    batch.commit()
+    return {"deleted": True}
 
 
 @router.get("/doctors", response_model=list[AdminDoctorOut])
@@ -612,6 +671,7 @@ def list_certificate_requests(
                     if hasattr(data.get("claim_date"), "isoformat")
                     else data.get("claim_date")
                 ),
+                completed_at=to_iso(data.get("completed_at")) if data.get("completed_at") else None,
             )
         )
     items.sort(key=lambda item: item.requested_at, reverse=True)
@@ -622,7 +682,7 @@ def list_certificate_requests(
 def update_certificate_status(
     request_id: str,
     payload: AdminCertificateStatusUpdate,
-    _: CurrentUser = Depends(get_admin_user),
+    admin: CurrentUser = Depends(get_admin_user),
 ) -> AdminCertificateOut:
     reference = db().collection("certificate_requests").document(request_id)
     snapshot = reference.get()
@@ -632,12 +692,27 @@ def update_certificate_status(
             detail="Certificate request not found",
         )
     data = snapshot.to_dict() or {}
-    if data.get("status", "pending") != "pending":
+    current_status = data.get("status", "pending")
+    completed_at = None
+    if payload.status == "completed":
+        if current_status != "approved":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only approved certificate requests can be completed",
+            )
+        completed_at = datetime.now(timezone.utc)
+        claim_date = data.get("claim_date")
+        changes = {
+            "status": "completed",
+            "completed_at": completed_at,
+            "completed_by": admin.id,
+        }
+    elif current_status != "pending":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Only pending certificate requests can be updated",
         )
-    if payload.status == "approved":
+    elif payload.status == "approved":
         if not payload.claim_date:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -657,13 +732,13 @@ def update_certificate_status(
             )
     else:
         claim_date = None
-    reference.update(
-        {
+    if payload.status != "completed":
+        changes = {
             "status": payload.status,
             "claim_date": claim_date.isoformat() if claim_date else None,
             "reviewed_at": datetime.now(timezone.utc),
         }
-    )
+    reference.update(changes)
     patient_id = data.get("patient_id", "")
     patient_snapshot = db().collection("patients").document(patient_id).get()
     patient = patient_snapshot.to_dict() if patient_snapshot.exists else {}
@@ -675,7 +750,12 @@ def update_certificate_status(
         certificate_type=data.get("certificate_type", data.get("type", "Certificate")),
         requested_at=to_iso(data.get("requested_at") or data.get("created_at")),
         status=payload.status,
-        claim_date=claim_date.isoformat() if claim_date else None,
+        claim_date=(
+            claim_date.isoformat()
+            if hasattr(claim_date, "isoformat")
+            else claim_date
+        ),
+        completed_at=to_iso(completed_at) if completed_at else None,
     )
 
 

@@ -238,17 +238,18 @@ class AdminCertificateOut(ApiModel):
     patient_code: str = ""
     certificate_type: str
     requested_at: str = ""
-    status: Literal["pending", "approved", "rejected"]
+    status: Literal["pending", "approved", "rejected", "completed"]
     claim_date: str | None = None
+    completed_at: str | None = None
 
 
 class AdminCertificateStatusUpdate(ApiModel):
-    status: Literal["approved", "rejected"]
+    status: Literal["approved", "rejected", "completed"]
     claim_date: str | None = None
 
 
 CertificateType = Literal["Medical Certificate", "Fit-to-work", "Medical Abstract"]
-CertificateStatus = Literal["pending", "approved", "rejected"]
+CertificateStatus = Literal["pending", "approved", "rejected", "completed"]
 
 
 class CertificateRequestCreate(ApiModel):
@@ -261,6 +262,7 @@ class PatientCertificateOut(ApiModel):
     requested_at: str
     status: CertificateStatus
     claim_date: str | None = None
+    completed_at: str | None = None
 
 
 class AdminAnnouncementCreate(ApiModel):

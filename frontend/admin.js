@@ -71,7 +71,11 @@ async function api(path, options = {}, authenticated = true) {
       endSession();
       toast("Your administrator session has expired. Please sign in again.");
     }
-    throw new Error(result.detail || `Request failed (${response.status}).`);
+    const detail = result.detail;
+    const message = Array.isArray(detail)
+      ? detail.map((item) => typeof item === "string" ? item : item?.msg).filter(Boolean).join("; ")
+      : typeof detail === "string" ? detail : "";
+    throw new Error(message || `Request failed (${response.status}).`);
   }
   return result;
 }
@@ -287,7 +291,10 @@ function renderPatients() {
         <td>${escapeHtml(patient.email)}<small>${escapeHtml(patient.phone)}</small></td>
         <td>${escapeHtml(formatDate(patient.createdAt))}</td>
         <td>${badge(patient.isActive ? "active" : "inactive")}</td>
-        <td><button class="row-action ${patient.isActive ? "danger" : ""}" type="button" data-patient-toggle="${escapeHtml(patient.id)}" data-active="${patient.isActive}">${patient.isActive ? "Deactivate" : "Reactivate"}</button></td>
+        <td>
+          <button class="row-action ${patient.isActive ? "danger" : ""}" type="button" data-patient-toggle="${escapeHtml(patient.id)}" data-active="${patient.isActive}">${patient.isActive ? "Deactivate" : "Reactivate"}</button>
+          <button class="row-action danger" type="button" data-patient-delete="${escapeHtml(patient.id)}">Delete account</button>
+        </td>
       </tr>`).join("")
     : setEmptyRow(6, query ? "No matching patients." : "No patient accounts found.");
 }
@@ -313,7 +320,10 @@ function renderCertificates() {
         <td>${request.status === "pending" ? `
           <label class="claim-date-label">Claim date<input type="date" min="${dateInputToday()}" data-certificate-claim-date="${escapeHtml(request.id)}" aria-label="Claim date for ${escapeHtml(request.patientName)}"></label>
           <button class="row-action" type="button" data-certificate-action="approved" data-id="${escapeHtml(request.id)}">Approve</button>
-          <button class="row-action danger" type="button" data-certificate-action="rejected" data-id="${escapeHtml(request.id)}">Reject</button>` : ""}
+          <button class="row-action danger" type="button" data-certificate-action="rejected" data-id="${escapeHtml(request.id)}">Reject</button>`
+          : request.status === "approved" ? `
+          <button class="row-action" type="button" data-certificate-action="completed" data-id="${escapeHtml(request.id)}">Complete</button>`
+            : ""}
           <button class="row-action danger" type="button" data-certificate-delete="${escapeHtml(request.id)}">Delete</button>
         </td>
       </tr>`).join("")
@@ -530,8 +540,28 @@ async function updatePatient(patientId, isActive) {
   }
 }
 
+async function deletePatient(patientId) {
+  const patient = state.patients.find((item) => item.id === patientId);
+  if (!patient || !window.confirm(
+    `Permanently delete ${patient.name}'s account, appointments, and certificate requests? This cannot be undone.`
+  )) return;
+  try {
+    await api(`/api/admin/patients/${encodeURIComponent(patientId)}`, {
+      method: "DELETE",
+    });
+    await refreshAll();
+    toast("Patient account and related records deleted.");
+  } catch (error) {
+    showPageError(error.message || "Unable to delete patient account.");
+  }
+}
+
 async function updateCertificate(requestId, newStatus) {
   if (newStatus === "rejected" && !window.confirm("Reject this certificate request?")) return;
+  const request = state.certificates.find((item) => item.id === requestId);
+  if (newStatus === "completed" && (!request || !window.confirm(
+    `Mark ${request.certificateType} for ${request.patientName} as claimed?`
+  ))) return;
   const claimDate = $(`[data-certificate-claim-date="${CSS.escape(requestId)}"]`)?.value;
   if (newStatus === "approved" && !claimDate) {
     showPageError("Choose a claim date before approving this request.");
@@ -540,9 +570,12 @@ async function updateCertificate(requestId, newStatus) {
   try {
     await api(`/api/admin/certificate-requests/${encodeURIComponent(requestId)}`, {
       method: "PATCH",
-      body: JSON.stringify({ status: newStatus, claimDate: newStatus === "approved" ? claimDate : null }),
+      body: JSON.stringify({
+        status: newStatus,
+        ...(newStatus === "approved" ? { claimDate } : {}),
+      }),
     });
-    toast(`Certificate request ${newStatus}.`);
+    toast(newStatus === "completed" ? "Certificate marked as claimed." : `Certificate request ${newStatus}.`);
     await refreshAll();
   } catch (error) {
     showPageError(error.message || "Unable to update certificate request.");
@@ -684,6 +717,11 @@ $("#appointmentsTable").addEventListener("click", (event) => {
   if (button) updateAppointment(button.dataset.id, button.dataset.appointmentAction);
 });
 $("#patientsTable").addEventListener("click", (event) => {
+  const deleteButton = event.target.closest("[data-patient-delete]");
+  if (deleteButton) {
+    deletePatient(deleteButton.dataset.patientDelete);
+    return;
+  }
   const button = event.target.closest("[data-patient-toggle]");
   if (button) updatePatient(button.dataset.patientToggle, button.dataset.active !== "true");
 });

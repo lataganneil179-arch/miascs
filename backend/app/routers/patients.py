@@ -114,6 +114,7 @@ def list_my_certificate_requests(
                 if hasattr(data.get("claim_date"), "isoformat")
                 else data.get("claim_date")
             ),
+            completed_at=to_iso(data.get("completed_at")) if data.get("completed_at") else None,
         )
         for snapshot in snapshots
     ]
@@ -147,4 +148,5 @@ def create_certificate_request(
         requested_at=to_iso(requested_at),
         status="pending",
         claim_date=None,
+        completed_at=None,
     )
