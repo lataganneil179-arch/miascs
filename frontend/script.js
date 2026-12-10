@@ -27,6 +27,7 @@ const PATIENT_TOKEN_KEY = 'miascsPatientToken';
 let authToken = sessionStorage.getItem(PATIENT_TOKEN_KEY);
 let currentPatient = null;
 let pendingVerificationEmail = '';
+let pendingPasswordResetEmail = '';
 
 // 2. ICONS
 const IC = {
@@ -69,9 +70,9 @@ const toast = message => {
 };
 
 // 4. SCREEN NAVIGATION
-const S = ['login', 'register', 'verify-email', 'home', 'appointments', 'records', 'notifications',
+const S = ['login', 'register', 'verify-email', 'forgot-password', 'home', 'appointments', 'records', 'notifications',
     'certificates', 'profile', 'personal', 'security'];
-const PUBLIC = ['login', 'register', 'verify-email'];
+const PUBLIC = ['login', 'register', 'verify-email', 'forgot-password'];
 // Which nav item stays highlighted for sub-screens
 const PARENT = { personal: 'profile', security: 'profile' };
 const TITLES = {
@@ -100,6 +101,13 @@ const show = n => {
     if (n === 'notifications') renderNotifications();
     if (n === 'personal') fillPersonalForm();
     if (n === 'security') $('#passwordForm').reset();
+    if (n === 'forgot-password') {
+        pendingPasswordResetEmail = '';
+        $('#forgotPasswordForm').hidden = false;
+        $('#resetPasswordStep').hidden = true;
+        $('#forgotEmail').value = $('#u').value.includes('@') ? $('#u').value.trim() : '';
+        $('#resetPasswordForm').reset();
+    }
 
     scrollTo(0, 0);
 };
@@ -1109,6 +1117,111 @@ function passwordStrength(password) {
     };
     return { level, label: labels[level] };
 }
+
+async function requestPasswordResetCode(email, button) {
+    button.disabled = true;
+    const originalText = button.textContent;
+    button.textContent = 'Sending...';
+    try {
+        const response = await fetch(`${API_URL}/api/auth/forgot-password`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify({ email })
+        });
+        await readApiResponse(response, 'Unable to request a password reset code.');
+        pendingPasswordResetEmail = email;
+        $('#forgotPasswordForm').hidden = false;
+        $('#resetPasswordStep').hidden = false;
+        $('#resetCode').focus();
+        toast('If an eligible account exists, a reset code was sent to its email.');
+    } catch (error) {
+        toast(networkMessage(error, 'Unable to request a password reset code.'));
+    } finally {
+        button.disabled = false;
+        button.textContent = originalText;
+    }
+}
+
+$('#forgotPasswordForm').addEventListener('submit', event => {
+    event.preventDefault();
+    const email = $('#forgotEmail').value.trim().toLowerCase();
+    if (!$('#forgotPasswordForm').reportValidity()) return;
+    requestPasswordResetCode(email, $('#requestResetCode'));
+});
+
+$('#resetPasswordForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const code = $('#resetCode').value.trim();
+    const password = $('#resetNewPassword').value;
+    const confirmation = $('#resetConfirmPassword').value;
+    const passwordInput = $('#resetNewPassword');
+    const confirmInput = $('#resetConfirmPassword');
+    passwordInput.setCustomValidity('');
+    confirmInput.setCustomValidity('');
+    if (!event.currentTarget.reportValidity()) return;
+    if (!pendingPasswordResetEmail) {
+        toast('Request a password reset code first.');
+        return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+        $('#resetCode').setCustomValidity('Enter the 6-digit code from your email.');
+        $('#resetCode').reportValidity();
+        return;
+    }
+    if (passwordStrength(password).level < 4) {
+        passwordInput.setCustomValidity(
+            'Use at least 12 characters with uppercase, lowercase, a number, and a symbol.'
+        );
+        passwordInput.reportValidity();
+        return;
+    }
+    if (password !== confirmation) {
+        confirmInput.setCustomValidity('Passwords do not match.');
+        confirmInput.reportValidity();
+        return;
+    }
+
+    const button = $('#confirmPasswordReset');
+    button.disabled = true;
+    button.textContent = 'Changing password...';
+    try {
+        const response = await fetch(`${API_URL}/api/auth/reset-password`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify({
+                email: pendingPasswordResetEmail,
+                code,
+                newPassword: password
+            })
+        });
+        await readApiResponse(response, 'Unable to change your password.');
+        $('#u').value = pendingPasswordResetEmail;
+        pendingPasswordResetEmail = '';
+        $('#forgotPasswordForm').reset();
+        $('#resetPasswordForm').reset();
+        toast('Password changed. Log in with your new password.');
+        go('login');
+    } catch (error) {
+        toast(networkMessage(error, 'Unable to change your password.'));
+    } finally {
+        button.disabled = false;
+        button.textContent = 'Change password';
+    }
+});
+
+$('#resendPasswordReset').addEventListener('click', () => {
+    if (!pendingPasswordResetEmail) {
+        toast('Enter your email address to request a reset code.');
+        return;
+    }
+    requestPasswordResetCode(pendingPasswordResetEmail, $('#resendPasswordReset'));
+});
 
 $('#regPassword').addEventListener('input', () => {
     $('#regPassword').setCustomValidity('');

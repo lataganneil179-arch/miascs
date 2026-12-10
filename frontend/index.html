@@ -33,8 +33,35 @@
   <div class="pw"><input class="inp" id="pw" type="password" placeholder="Enter your password" autocomplete="current-password"><button type="button" id="show">Show</button></div>
   <button class="btn" id="loginBtn">Login</button>
   <p class="center">Don’t have an account? <a href="#register" data-go="register">Register</a></p>
-  <p class="center"><a href="#" data-t="Please ask the infirmary staff to reset your password" style="font-weight:400;color:var(--mu)">Forgot Password?</a></p>
+  <p class="center"><a href="#forgot-password" data-go="forgot-password" style="font-weight:400;color:var(--mu)">Forgot Password?</a></p>
   <div class="note"><b>Your health information stays private</b><span>Secure access to appointments and emergency assistance, in one place.</span></div>
+</section>
+
+<section id="forgot-password" class="screen" hidden>
+  <div class="top"><button class="ib pl" data-go="login" aria-label="Back to login">←</button><h2>Reset Password</h2><span></span></div>
+  <div class="logo"><img src="logo.png" alt="MIASCS" class="logo-img"></div>
+  <p class="eyebrow">ACCOUNT RECOVERY</p>
+  <h1>Forgot your password?</h1>
+  <p class="sub">We’ll email a one-time code to your verified address.</p>
+  <form id="forgotPasswordForm">
+    <label class="lbl" for="forgotEmail">Email address</label>
+    <input class="inp" id="forgotEmail" name="email" type="email" autocomplete="email" required>
+    <button class="btn" id="requestResetCode" type="submit">Send reset code</button>
+  </form>
+  <div id="resetPasswordStep" hidden>
+    <p class="sub">If an eligible account exists, a code was sent. Check your Gmail inbox and spam folder.</p>
+    <form id="resetPasswordForm">
+      <label class="lbl" for="resetCode">6-digit code</label>
+      <input class="inp" id="resetCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+      <label class="lbl" for="resetNewPassword">New password</label>
+      <input class="inp" id="resetNewPassword" name="newPassword" type="password" minlength="12" maxlength="72" autocomplete="new-password" required>
+      <label class="lbl" for="resetConfirmPassword">Confirm new password</label>
+      <input class="inp" id="resetConfirmPassword" name="confirmPassword" type="password" minlength="12" maxlength="72" autocomplete="new-password" required>
+      <button class="btn" id="confirmPasswordReset" type="submit">Change password</button>
+    </form>
+    <p class="center"><button type="button" class="text-button" id="resendPasswordReset">Send a new code</button></p>
+  </div>
+  <p class="center"><a href="#login" data-go="login">Back to login</a></p>
 </section>
 
 <section id="register" class="screen" hidden>

@@ -9,13 +9,15 @@ from google.api_core.exceptions import GoogleAPICallError
 
 from ..accounts import find_patient, register_patient
 from ..config import get_settings
-from ..emailer import hash_code, make_code, send_code
+from ..emailer import hash_code, make_code, send_code, send_password_reset_code
 from ..ratelimit import LoginThrottle
 from ..schemas import (
+    ForgotPasswordRequest,
     LoginRequest,
     LoginResponse,
     RegisterRequest,
     ResendCodeRequest,
+    ResetPasswordRequest,
     VerifyEmailRequest,
 )
 from ..security import create_token, hash_password, verify_password
@@ -169,6 +171,111 @@ def verify_email(payload: VerifyEmailRequest) -> dict[str, bool]:
         raise HTTPException(status_code=400, detail="Incorrect code.")
 
     snapshot.reference.update({"email_verified": True, "verify_hash": None})
+    return {"ok": True}
+
+
+@router.post("/forgot-password")
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+) -> dict[str, bool]:
+    email = str(payload.email).strip().lower()
+    throttle_key = f"password-reset-send:{email}"
+    _throttle.ensure_allowed(throttle_key, 3)
+    _throttle.record_failure(throttle_key)
+
+    try:
+        snapshot = find_patient("email", email)
+    except (GoogleAPICallError, GoogleAuthError) as error:
+        raise _database_unavailable() from error
+
+    data = (snapshot.to_dict() or {}) if snapshot is not None else {}
+    if (
+        snapshot is not None
+        and data.get("role", "patient") == "patient"
+        and data.get("is_active", True) is not False
+        and data.get("email_verified", True) is not False
+    ):
+        code = make_code()
+        snapshot.reference.update(
+            {
+                "reset_password_hash": hash_code(code),
+                "reset_password_expires": datetime.now(timezone.utc)
+                + timedelta(minutes=10),
+                "reset_password_attempts": 0,
+            }
+        )
+        background_tasks.add_task(send_password_reset_code, email, code)
+
+    return {"ok": True}
+
+
+@router.post("/reset-password")
+def reset_password(payload: ResetPasswordRequest) -> dict[str, bool]:
+    email = str(payload.email).strip().lower()
+    throttle_key = f"password-reset-confirm:{email}"
+    _throttle.ensure_allowed(throttle_key, 5)
+
+    try:
+        snapshot = find_patient("email", email)
+    except (GoogleAPICallError, GoogleAuthError) as error:
+        raise _database_unavailable() from error
+
+    data = (snapshot.to_dict() or {}) if snapshot is not None else {}
+    reset_hash = data.get("reset_password_hash")
+    expires = data.get("reset_password_expires")
+    attempts = int(data.get("reset_password_attempts", 0))
+    if attempts >= 5:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many incorrect codes. Request a new reset code.",
+        )
+    if (
+        snapshot is None
+        or data.get("role", "patient") != "patient"
+        or data.get("email_verified", True) is False
+        or not reset_hash
+        or not isinstance(expires, datetime)
+    ):
+        _throttle.record_failure(throttle_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset code.",
+        )
+
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) > expires:
+        snapshot.reference.update(
+            {
+                "reset_password_hash": None,
+                "reset_password_expires": None,
+                "reset_password_attempts": 0,
+            }
+        )
+        _throttle.record_failure(throttle_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset code.",
+        )
+
+    if hash_code(payload.code) != reset_hash:
+        snapshot.reference.update({"reset_password_attempts": attempts + 1})
+        _throttle.record_failure(throttle_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset code.",
+        )
+
+    snapshot.reference.update(
+        {
+            "password_hash": hash_password(payload.new_password),
+            "reset_password_hash": None,
+            "reset_password_expires": None,
+            "reset_password_attempts": 0,
+        }
+    )
+    _throttle.clear(throttle_key)
     return {"ok": True}
 
 
