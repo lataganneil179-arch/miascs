@@ -146,6 +146,19 @@ function formatDate(value, options = { month: "short", day: "numeric", year: "nu
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("en-PH", options).format(date);
 }
 
+function dateInputToday() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function formatClaimDate(value) {
+  if (!value) return "—";
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return "—";
+  return new Intl.DateTimeFormat("en-PH", { month: "short", day: "numeric", year: "numeric" })
+    .format(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+}
+
 function formatTime(value) {
   if (!value) return "";
   const date = new Date(value);
@@ -219,13 +232,14 @@ function renderDashboard() {
   $("#dashboardAnnouncements").innerHTML = announcementMarkup(state.announcements.slice(0, 3));
 }
 
-function announcementMarkup(items) {
+function announcementMarkup(items, canDelete = false) {
   if (!items.length) return '<p class="empty-state">No announcements have been published.</p>';
   return items.map((item) => `
     <article class="announcement-item">
       <div class="announcement-meta"><span>${escapeHtml(item.category)}</span><time>${escapeHtml(formatDate(item.publishedAt))}</time></div>
       <h3>${escapeHtml(item.title)}${item.pinned ? " · Pinned" : ""}</h3>
       <p>${escapeHtml(item.body)}</p>
+      ${canDelete ? `<button class="row-action danger" type="button" data-announcement-delete="${escapeHtml(item.id)}">Delete</button>` : ""}
     </article>`).join("");
 }
 
@@ -295,11 +309,15 @@ function renderCertificates() {
         <td>${escapeHtml(request.certificateType)}</td>
         <td>${escapeHtml(formatDate(request.requestedAt))}</td>
         <td>${badge(request.status)}</td>
+        <td>${request.claimDate ? escapeHtml(formatClaimDate(request.claimDate)) : "—"}</td>
         <td>${request.status === "pending" ? `
+          <label class="claim-date-label">Claim date<input type="date" min="${dateInputToday()}" data-certificate-claim-date="${escapeHtml(request.id)}" aria-label="Claim date for ${escapeHtml(request.patientName)}"></label>
           <button class="row-action" type="button" data-certificate-action="approved" data-id="${escapeHtml(request.id)}">Approve</button>
-          <button class="row-action danger" type="button" data-certificate-action="rejected" data-id="${escapeHtml(request.id)}">Reject</button>` : "—"}</td>
+          <button class="row-action danger" type="button" data-certificate-action="rejected" data-id="${escapeHtml(request.id)}">Reject</button>` : ""}
+          <button class="row-action danger" type="button" data-certificate-delete="${escapeHtml(request.id)}">Delete</button>
+        </td>
       </tr>`).join("")
-    : setEmptyRow(5, "No certificate requests found.");
+    : setEmptyRow(6, "No certificate requests found.");
 }
 
 function renderQueues() {
@@ -317,7 +335,7 @@ function renderQueues() {
 }
 
 function renderAnnouncements() {
-  $("#announcementsList").innerHTML = announcementMarkup(state.announcements);
+  $("#announcementsList").innerHTML = announcementMarkup(state.announcements, true);
 }
 
 function renderReports() {
@@ -507,15 +525,52 @@ async function updatePatient(patientId, isActive) {
 
 async function updateCertificate(requestId, newStatus) {
   if (newStatus === "rejected" && !window.confirm("Reject this certificate request?")) return;
+  const claimDate = $(`[data-certificate-claim-date="${CSS.escape(requestId)}"]`)?.value;
+  if (newStatus === "approved" && !claimDate) {
+    showPageError("Choose a claim date before approving this request.");
+    return;
+  }
   try {
     await api(`/api/admin/certificate-requests/${encodeURIComponent(requestId)}`, {
       method: "PATCH",
-      body: JSON.stringify({ status: newStatus }),
+      body: JSON.stringify({ status: newStatus, claimDate: newStatus === "approved" ? claimDate : null }),
     });
     toast(`Certificate request ${newStatus}.`);
     await refreshAll();
   } catch (error) {
     showPageError(error.message || "Unable to update certificate request.");
+  }
+}
+
+async function deleteCertificateRequest(requestId) {
+  const request = state.certificates.find((item) => item.id === requestId);
+  if (!request || !window.confirm(
+    `Permanently delete the ${request.certificateType} request from ${request.patientName}?`
+  )) return;
+  try {
+    await api(`/api/admin/certificate-requests/${encodeURIComponent(requestId)}`, {
+      method: "DELETE",
+    });
+    await refreshAll();
+    toast("Certificate request deleted.");
+  } catch (error) {
+    showPageError(error.message || "Unable to delete certificate request.");
+  }
+}
+
+async function deleteAnnouncement(announcementId) {
+  const announcement = state.announcements.find((item) => item.id === announcementId);
+  if (!announcement || !window.confirm(
+    `Permanently delete the announcement "${announcement.title}"?`
+  )) return;
+  try {
+    await api(`/api/admin/announcements/${encodeURIComponent(announcementId)}`, {
+      method: "DELETE",
+    });
+    await refreshAll();
+    toast("Announcement deleted.");
+  } catch (error) {
+    showPageError(error.message || "Unable to delete announcement.");
   }
 }
 
@@ -630,8 +685,17 @@ $("#doctorsTable").addEventListener("click", (event) => {
   if (button) removeDoctor(button.dataset.doctorDelete);
 });
 $("#certificatesTable").addEventListener("click", (event) => {
+  const deleteButton = event.target.closest("[data-certificate-delete]");
+  if (deleteButton) {
+    deleteCertificateRequest(deleteButton.dataset.certificateDelete);
+    return;
+  }
   const button = event.target.closest("[data-certificate-action]");
   if (button) updateCertificate(button.dataset.id, button.dataset.certificateAction);
+});
+$("#announcementsList").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-announcement-delete]");
+  if (button) deleteAnnouncement(button.dataset.announcementDelete);
 });
 $("#appointmentSearch").addEventListener("input", renderAppointments);
 $("#patientSearch").addEventListener("input", renderPatients);

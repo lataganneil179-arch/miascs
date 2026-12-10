@@ -109,6 +109,11 @@ def list_my_certificate_requests(
             ),
             requested_at=to_iso(data.get("requested_at")),
             status=data.get("status", "pending"),
+            claim_date=(
+                data["claim_date"].isoformat()
+                if hasattr(data.get("claim_date"), "isoformat")
+                else data.get("claim_date")
+            ),
         )
         for snapshot in snapshots
     ]
@@ -133,6 +138,7 @@ def create_certificate_request(
             "certificate_type": payload.certificate_type,
             "requested_at": requested_at,
             "status": "pending",
+            "claim_date": None,
         }
     )
     return PatientCertificateOut(
@@ -140,4 +146,5 @@ def create_certificate_request(
         certificate_type=payload.certificate_type,
         requested_at=to_iso(requested_at),
         status="pending",
+        claim_date=None,
     )

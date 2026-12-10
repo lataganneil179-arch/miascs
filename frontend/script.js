@@ -526,7 +526,8 @@ $('#detailDialog').addEventListener('click', e => {
 // 9. CERTIFICATES
 const certRow = request => `
     <div class="certificate-row">
-        <div><b>${escapeHtml(request.certificateType)}</b><small>${escapeHtml(request.requestedAt.slice(0, 10))}</small></div>
+        <div><b>${escapeHtml(request.certificateType)}</b><small>Requested: ${escapeHtml(request.requestedAt.slice(0, 10))}</small>
+        ${request.claimDate ? `<small>Available to claim: ${escapeHtml(request.claimDate)}</small>` : ''}</div>
         <span class="st ${request.status === 'rejected' ? 'x' : request.status === 'pending' ? 'pending' : ''}">${escapeHtml(request.status)}</span>
     </div>
 `;

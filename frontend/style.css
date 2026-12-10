@@ -56,6 +56,8 @@ h1{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:6px 0}
 .password-meter-bars[data-level="4"] span:nth-child(-n+4){background:var(--ok)}
 .password-meter-label{margin-top:6px;font-size:11px;color:var(--mu)}
 .password-meter-label[data-level="4"]{color:var(--ok);font-weight:700}
+.claim-date-label{display:block;margin:4px 0;font-size:11px;color:var(--mu)}
+.claim-date-label input{display:block;max-width:150px;margin-top:3px;padding:5px;border:1px solid var(--ln);border-radius:6px;font:inherit;color:var(--tx)}
 select.inp{appearance:auto}
 .st{font-size:10.5px;font-weight:700;padding:4px 10px;border-radius:99px;background:var(--okbg);color:var(--ok);white-space:nowrap;text-transform:capitalize}
 .st.pending{background:var(--warnbg);color:var(--warn)}

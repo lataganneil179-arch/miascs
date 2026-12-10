@@ -588,6 +588,11 @@ def list_certificate_requests(
                 certificate_type=data.get("certificate_type", data.get("type", "Certificate")),
                 requested_at=to_iso(data.get("requested_at") or data.get("created_at")),
                 status=data.get("status", "pending"),
+                claim_date=(
+                    data["claim_date"].isoformat()
+                    if hasattr(data.get("claim_date"), "isoformat")
+                    else data.get("claim_date")
+                ),
             )
         )
     items.sort(key=lambda item: item.requested_at, reverse=True)
@@ -613,9 +618,30 @@ def update_certificate_status(
             status_code=status.HTTP_409_CONFLICT,
             detail="Only pending certificate requests can be updated",
         )
+    if payload.status == "approved":
+        if not payload.claim_date:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Choose a claim date before approving this request",
+            )
+        try:
+            claim_date = datetime.strptime(payload.claim_date, "%Y-%m-%d").date()
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Claim date must be a valid date",
+            ) from error
+        if payload.claim_date < clinic_today():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Claim date cannot be in the past",
+            )
+    else:
+        claim_date = None
     reference.update(
         {
             "status": payload.status,
+            "claim_date": claim_date.isoformat() if claim_date else None,
             "reviewed_at": datetime.now(timezone.utc),
         }
     )
@@ -630,7 +656,23 @@ def update_certificate_status(
         certificate_type=data.get("certificate_type", data.get("type", "Certificate")),
         requested_at=to_iso(data.get("requested_at") or data.get("created_at")),
         status=payload.status,
+        claim_date=claim_date.isoformat() if claim_date else None,
     )
+
+
+@router.delete("/certificate-requests/{request_id}")
+def delete_certificate_request(
+    request_id: str,
+    _: CurrentUser = Depends(get_admin_user),
+) -> dict[str, bool]:
+    reference = db().collection("certificate_requests").document(request_id)
+    if not reference.get().exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Certificate request not found",
+        )
+    reference.delete()
+    return {"deleted": True}
 
 
 @router.post("/announcements", response_model=AnnouncementOut, status_code=201)
@@ -658,3 +700,18 @@ def create_announcement(
         published_at=to_iso(now),
         pinned=payload.pinned,
     )
+
+
+@router.delete("/announcements/{announcement_id}")
+def delete_announcement(
+    announcement_id: str,
+    _: CurrentUser = Depends(get_admin_user),
+) -> dict[str, bool]:
+    reference = db().collection("announcements").document(announcement_id)
+    if not reference.get().exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Announcement not found",
+        )
+    reference.delete()
+    return {"deleted": True}
