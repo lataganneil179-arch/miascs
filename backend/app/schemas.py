@@ -74,33 +74,6 @@ class RegisterRequest(ApiModel):
             raise ValueError(error)
         return value
 
-class VerifyEmailRequest(ApiModel):
-    email: Email
-    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{6}$")]
-
-
-class ForgotPasswordRequest(ApiModel):
-    email: Email
-
-
-class ResetPasswordRequest(ApiModel):
-    email: Email
-    code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{6}$")]
-    new_password: str = Field(min_length=12, max_length=72)
-
-    @field_validator("new_password")
-    @classmethod
-    def _fits_bcrypt(cls, value: str) -> str:
-        error = password_strength_error(value)
-        if error:
-            raise ValueError(error)
-        return value
-
-
-class ResendCodeRequest(ApiModel):
-    email: Email
-
-
 class PatientOut(ApiModel):
     id: str
     patient_code: str
@@ -189,6 +162,18 @@ class AdminPatientOut(ApiModel):
 
 class AdminPatientStatusUpdate(ApiModel):
     is_active: bool
+
+
+class AdminPatientPasswordReset(ApiModel):
+    new_password: str = Field(min_length=12, max_length=72)
+
+    @field_validator("new_password")
+    @classmethod
+    def _fits_bcrypt(cls, value: str) -> str:
+        error = password_strength_error(value)
+        if error:
+            raise ValueError(error)
+        return value
 
 
 class AdminDoctorCreate(ApiModel):

@@ -1,13 +1,8 @@
-# Backend email setup
+# Backend authentication
 
-MIASCS sends registration verification and password-reset codes through the
-Resend email API over HTTPS.
+MIASCS uses username/password login. Email OTP verification and self-service
+email password reset are disabled.
 
-Configure these environment variables in Render:
-
-- `RESEND_API_KEY`: Resend API key. Keep it secret.
-- `RESEND_FROM_EMAIL`: sender address on a domain verified in Resend, such as
-  `MIASCS <no-reply@your-verified-domain.example>`.
-
-Verify the sender domain in Resend before testing delivery. Do not commit API
-keys or other credentials to the repository.
+If a patient forgets their password, an administrator can set a new strong
+password from **Admin → Patients → Reset password**. Share the temporary
+password with the patient privately.

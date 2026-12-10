@@ -107,6 +107,7 @@ def register_patient(
         "phone": phone,
         "role": "patient",
         "is_active": True,
+        "email_verified": False,
         "password_hash": hash_password(password),  # slow; keep outside the transaction
         "created_at": datetime.now(timezone.utc),
     }

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import HTTPException
 from starlette.requests import Request
 
 from app.accounts import count_patient_accounts
@@ -19,17 +19,13 @@ from app.routers.admin import (
     delete_doctor,
     delete_patient,
     list_patients,
+    reset_patient_password,
     update_appointment_message,
     update_certificate_status,
 )
 from app.routers.appointments import _slot_taken, create_appointment
 from app.routers.patients import create_certificate_request, list_my_certificate_requests
-from app.routers.auth import (
-    forgot_password,
-    register,
-    reset_password,
-    verify_email,
-)
+from app.routers.auth import login, register
 from app.queueing import _rollover_updates, issue_ticket
 from app.schemas import (
     AdminAppointmentOut,
@@ -38,15 +34,13 @@ from app.schemas import (
     AdminCertificateStatusUpdate,
     AdminDoctorCreate,
     AdminLoginRequest,
+    AdminPatientPasswordReset,
     AppointmentCreate,
     CertificateRequestCreate,
-    ForgotPasswordRequest,
+    LoginRequest,
     RegisterRequest,
-    ResetPasswordRequest,
-    VerifyEmailRequest,
 )
 from app.security import hash_password, password_strength_error
-from app.emailer import hash_code
 
 
 class FakeSnapshot:
@@ -150,30 +144,8 @@ class AdminAccessTests(unittest.TestCase):
         self.assertIsNotNone(password_strength_error("Password123"))
         self.assertIsNone(password_strength_error("StrongP@ssword123"))
 
-    def test_email_verification_code_marks_patient_verified(self) -> None:
-        snapshot = Mock()
-        snapshot.to_dict.return_value = {
-            "verify_hash": hash_code("123456"),
-            "verify_attempts": 0,
-            "verify_expires": datetime.now(timezone.utc) + timedelta(minutes=10),
-        }
-        snapshot.reference = Mock()
-
-        with patch("app.routers.auth.find_patient", return_value=snapshot):
-            result = verify_email(
-                VerifyEmailRequest(email="patient.test@example.com", code="123456")
-            )
-
-        snapshot.reference.update.assert_called_once()
-        updates = snapshot.reference.update.call_args.args[0]
-        self.assertTrue(updates["email_verified"])
-        self.assertIsNone(updates["verify_hash"])
-        self.assertEqual(result, {"ok": True})
-
-    def test_registration_schedules_verification_email_in_background(self) -> None:
+    def test_registration_does_not_require_email_verification(self) -> None:
         email = "patient.test@example.com"
-        snapshot = Mock()
-        background_tasks = BackgroundTasks()
         payload = RegisterRequest(
             name="Test Patient",
             email=email,
@@ -182,135 +154,94 @@ class AdminAccessTests(unittest.TestCase):
             password="StrongP@ssword123",
         )
 
-        with (
-            patch(
-                "app.routers.auth.validate_email",
-                return_value=SimpleNamespace(normalized=email),
-            ),
-            patch("app.routers.auth.register_patient"),
-            patch("app.routers.auth.find_patient", return_value=snapshot),
-            patch("app.routers.auth.make_code", return_value="123456"),
-        ):
-            result = register(payload, background_tasks)
+        with patch("app.routers.auth.register_patient") as mock_register:
+            result = register(payload)
 
-        self.assertEqual(result, {"requiresVerification": True, "email": email})
-        self.assertEqual(len(background_tasks.tasks), 1)
-        task = background_tasks.tasks[0]
-        self.assertEqual(task.args[0], email)
-        self.assertEqual(task.args[1], "123456")
+        self.assertEqual(
+            result,
+            {"requiresVerification": False, "email": email},
+        )
+        mock_register.assert_called_once_with(
+            name="Test Patient",
+            email=email,
+            username="patient.test",
+            phone="09123456789",
+            password="StrongP@ssword123",
+        )
 
-    def test_forgot_password_schedules_code_for_verified_patient(self) -> None:
+    def test_login_allows_patient_without_verified_email(self) -> None:
         email = "patient.test@example.com"
-        snapshot = Mock()
+        snapshot = Mock(id="patient-123")
         snapshot.to_dict.return_value = {
             "role": "patient",
-            "email_verified": True,
-            "is_active": True,
-        }
-        snapshot.reference = Mock()
-        background_tasks = BackgroundTasks()
-
-        with (
-            patch("app.routers.auth.find_patient", return_value=snapshot),
-            patch("app.routers.auth.make_code", return_value="123456"),
-            patch("app.routers.auth._throttle.ensure_allowed"),
-            patch("app.routers.auth._throttle.record_failure"),
-        ):
-            result = forgot_password(
-                ForgotPasswordRequest(email=email),
-                background_tasks,
-            )
-
-        self.assertEqual(result, {"ok": True})
-        updates = snapshot.reference.update.call_args.args[0]
-        self.assertEqual(updates["reset_password_hash"], hash_code("123456"))
-        self.assertEqual(updates["reset_password_attempts"], 0)
-        self.assertEqual(len(background_tasks.tasks), 1)
-        self.assertEqual(background_tasks.tasks[0].args, (email, "123456"))
-
-    def test_forgot_password_does_not_send_for_unverified_patient(self) -> None:
-        snapshot = Mock()
-        snapshot.to_dict.return_value = {
-            "role": "patient",
+            "email": email,
+            "username": "patient.test",
+            "patient_code": "MIA-2026-001",
+            "name": "Test Patient",
+            "phone": "09123456789",
             "email_verified": False,
+            "password_hash": "hashed-password",
         }
-        background_tasks = BackgroundTasks()
 
         with (
             patch("app.routers.auth.find_patient", return_value=snapshot),
-            patch("app.routers.auth._throttle.ensure_allowed"),
-            patch("app.routers.auth._throttle.record_failure"),
-        ):
-            result = forgot_password(
-                ForgotPasswordRequest(email="patient.test@example.com"),
-                background_tasks,
-            )
-
-        self.assertEqual(result, {"ok": True})
-        snapshot.reference.update.assert_not_called()
-        self.assertEqual(background_tasks.tasks, [])
-
-    def test_reset_password_updates_hash_and_consumes_code(self) -> None:
-        snapshot = Mock()
-        snapshot.to_dict.return_value = {
-            "role": "patient",
-            "email_verified": True,
-            "reset_password_hash": hash_code("123456"),
-            "reset_password_expires": datetime.now(timezone.utc) + timedelta(minutes=10),
-            "reset_password_attempts": 0,
-        }
-        snapshot.reference = Mock()
-
-        with (
-            patch("app.routers.auth.find_patient", return_value=snapshot),
-            patch("app.routers.auth.hash_password", return_value="new-password-hash"),
+            patch("app.routers.auth.verify_password", return_value=True),
+            patch("app.routers.auth.create_token", return_value="patient-token"),
             patch("app.routers.auth._throttle.ensure_allowed"),
             patch("app.routers.auth._throttle.clear"),
         ):
-            result = reset_password(
-                ResetPasswordRequest(
-                    email="patient.test@example.com",
-                    code="123456",
-                    new_password="StrongP@ssword123",
-                )
+            result = login(
+                LoginRequest(identifier=email, password="StrongP@ssword123"),
+                make_request(),
             )
 
-        self.assertEqual(result, {"ok": True})
-        updates = snapshot.reference.update.call_args.args[0]
-        self.assertEqual(updates["password_hash"], "new-password-hash")
-        self.assertIsNone(updates["reset_password_hash"])
-        self.assertIsNone(updates["reset_password_expires"])
-        self.assertEqual(updates["reset_password_attempts"], 0)
+        self.assertEqual(result.token, "patient-token")
+        self.assertEqual(result.patient.id, "patient-123")
 
-    def test_reset_password_rejects_wrong_code_and_counts_attempt(self) -> None:
+    def test_admin_can_reset_patient_password(self) -> None:
         snapshot = Mock()
-        snapshot.to_dict.return_value = {
-            "role": "patient",
-            "email_verified": True,
-            "reset_password_hash": hash_code("123456"),
-            "reset_password_expires": datetime.now(timezone.utc) + timedelta(minutes=10),
-            "reset_password_attempts": 0,
-        }
-        snapshot.reference = Mock()
+        snapshot.exists = True
+        snapshot.to_dict.return_value = {"role": "patient"}
+        reference = Mock()
+        reference.get.return_value = snapshot
+        client = Mock()
+        client.collection.return_value.document.return_value = reference
 
         with (
-            patch("app.routers.auth.find_patient", return_value=snapshot),
-            patch("app.routers.auth._throttle.ensure_allowed"),
-            patch("app.routers.auth._throttle.record_failure"),
+            patch("app.routers.admin.db", return_value=client),
+            patch("app.routers.admin.hash_password", return_value="new-password-hash"),
         ):
+            result = reset_patient_password(
+                "patient-123",
+                AdminPatientPasswordReset(new_password="StrongP@ssword123"),
+                CurrentUser(id="admin-123", role="administrator"),
+            )
+
+        updates = reference.update.call_args.args[0]
+        self.assertEqual(updates["password_hash"], "new-password-hash")
+        self.assertEqual(updates["password_reset_by"], "admin-123")
+        self.assertIn("password_changed_at", updates)
+        self.assertEqual(result, {"ok": True})
+
+    def test_admin_cannot_reset_an_administrator_password(self) -> None:
+        snapshot = Mock()
+        snapshot.exists = True
+        snapshot.to_dict.return_value = {"role": "administrator"}
+        reference = Mock()
+        reference.get.return_value = snapshot
+        client = Mock()
+        client.collection.return_value.document.return_value = reference
+
+        with patch("app.routers.admin.db", return_value=client):
             with self.assertRaises(HTTPException) as raised:
-                reset_password(
-                    ResetPasswordRequest(
-                        email="patient.test@example.com",
-                        code="654321",
-                        new_password="StrongP@ssword123",
-                    )
+                reset_patient_password(
+                    "admin-456",
+                    AdminPatientPasswordReset(new_password="StrongP@ssword123"),
+                    CurrentUser(id="admin-123", role="administrator"),
                 )
 
-        self.assertEqual(raised.exception.status_code, 400)
-        snapshot.reference.update.assert_called_once_with(
-            {"reset_password_attempts": 1}
-        )
+        self.assertEqual(raised.exception.status_code, 403)
+        reference.update.assert_not_called()
 
     def test_certificate_request_uses_authenticated_patient_id(self) -> None:
         reference = Mock(id="certificate-123")

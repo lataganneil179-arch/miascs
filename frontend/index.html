@@ -41,26 +41,8 @@
   <div class="top"><button class="ib pl" data-go="login" aria-label="Back to login">←</button><h2>Reset Password</h2><span></span></div>
   <div class="logo"><img src="logo.png" alt="MIASCS" class="logo-img"></div>
   <p class="eyebrow">ACCOUNT RECOVERY</p>
-  <h1>Forgot your password?</h1>
-  <p class="sub">We’ll email a one-time code to your verified address.</p>
-  <form id="forgotPasswordForm">
-    <label class="lbl" for="forgotEmail">Email address</label>
-    <input class="inp" id="forgotEmail" name="email" type="email" autocomplete="email" required>
-    <button class="btn" id="requestResetCode" type="submit">Send reset code</button>
-  </form>
-  <div id="resetPasswordStep" hidden>
-    <p class="sub">If an eligible account exists, a code was sent. Check your Gmail inbox and spam folder.</p>
-    <form id="resetPasswordForm">
-      <label class="lbl" for="resetCode">6-digit code</label>
-      <input class="inp" id="resetCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-      <label class="lbl" for="resetNewPassword">New password</label>
-      <input class="inp" id="resetNewPassword" name="newPassword" type="password" minlength="12" maxlength="72" autocomplete="new-password" required>
-      <label class="lbl" for="resetConfirmPassword">Confirm new password</label>
-      <input class="inp" id="resetConfirmPassword" name="confirmPassword" type="password" minlength="12" maxlength="72" autocomplete="new-password" required>
-      <button class="btn" id="confirmPasswordReset" type="submit">Change password</button>
-    </form>
-    <p class="center"><button type="button" class="text-button" id="resendPasswordReset">Send a new code</button></p>
-  </div>
+  <h1>Need a password reset?</h1>
+  <p class="sub">Please contact infirmary staff. An administrator can reset your password from the Patients page. Never share your current password.</p>
   <p class="center"><a href="#login" data-go="login">Back to login</a></p>
 </section>
 
@@ -100,21 +82,6 @@
   </form>
   <p class="center">Already have an account? <a href="#login" data-go="login">Log in</a></p>
   <div class="note"><b>Privacy reminder</b><span>Use your own account and keep your sign-in details private. Only provide information requested by the infirmary.</span></div>
-</section>
-
-<section id="verify-email" class="screen" hidden>
-  <div class="top"><button class="ib pl" data-go="register" aria-label="Back to registration">←</button><h2>Email Verification</h2><span></span></div>
-  <div class="logo"><img src="logo.png" alt="MIASCS" class="logo-img"></div>
-  <p class="eyebrow">VERIFY YOUR EMAIL</p>
-  <h1>Check your inbox.</h1>
-  <p class="sub">Enter the 6-digit code sent to <strong id="verifyEmailText"></strong>.</p>
-  <form id="verifyEmailForm">
-    <label class="lbl" for="verifyCode">Verification Code</label>
-    <input class="inp" id="verifyCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" required>
-    <button class="btn" id="verifyEmailButton" type="submit">Verify Email</button>
-  </form>
-  <p class="center"><button type="button" id="resendVerification" class="text-button">Resend verification code</button></p>
-  <p class="center">Already verified? <a href="#login" data-go="login">Log in</a></p>
 </section>
 
 <!-- ============ HOME ============ -->

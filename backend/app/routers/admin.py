@@ -31,6 +31,7 @@ from ..schemas import (
     AdminLoginRequest,
     AdminLoginResponse,
     AdminPatientOut,
+    AdminPatientPasswordReset,
     AdminPatientStatusUpdate,
     AdminQueueOut,
     AnnouncementOut,
@@ -201,6 +202,36 @@ def set_patient_status(
         is_active=payload.is_active,
         created_at=to_iso(data.get("created_at")),
     )
+
+
+@router.post("/patients/{patient_id}/password")
+def reset_patient_password(
+    patient_id: str,
+    payload: AdminPatientPasswordReset,
+    admin: CurrentUser = Depends(get_admin_user),
+) -> dict[str, bool]:
+    reference = db().collection("patients").document(patient_id)
+    snapshot = reference.get()
+    if not snapshot.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Patient not found",
+        )
+    data = snapshot.to_dict() or {}
+    if data.get("role", "patient") != "patient":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only patient passwords can be reset here",
+        )
+
+    reference.update(
+        {
+            "password_hash": hash_password(payload.new_password),
+            "password_changed_at": datetime.now(timezone.utc),
+            "password_reset_by": admin.id,
+        }
+    )
+    return {"ok": True}
 
 
 def _delete_patient_records(collection_name: str, patient_id: str) -> None:

@@ -294,6 +294,7 @@ function renderPatients() {
         <td>${escapeHtml(formatDate(patient.createdAt))}</td>
         <td>${badge(patient.isActive ? "active" : "inactive")}</td>
         <td>
+          <button class="row-action" type="button" data-patient-reset="${escapeHtml(patient.id)}">Reset password</button>
           <button class="row-action ${patient.isActive ? "danger" : ""}" type="button" data-patient-toggle="${escapeHtml(patient.id)}" data-active="${patient.isActive}">${patient.isActive ? "Deactivate" : "Reactivate"}</button>
           <button class="row-action danger" type="button" data-patient-delete="${escapeHtml(patient.id)}">Delete account</button>
         </td>
@@ -542,6 +543,31 @@ async function updatePatient(patientId, isActive) {
   }
 }
 
+async function resetPatientPassword(patientId) {
+  const patient = state.patients.find((item) => item.id === patientId);
+  if (!patient) return;
+
+  const newPassword = window.prompt(
+    `Set a temporary password for ${patient.name}. Use at least 12 characters with uppercase, lowercase, a number, and a symbol.`
+  );
+  if (newPassword === null) return;
+  const confirmation = window.prompt("Re-enter the temporary password to confirm.");
+  if (newPassword !== confirmation) {
+    toast("The passwords did not match. No changes were made.");
+    return;
+  }
+
+  try {
+    await api(`/api/admin/patients/${encodeURIComponent(patientId)}/password`, {
+      method: "POST",
+      body: JSON.stringify({ newPassword }),
+    });
+    toast("Password reset. Share the temporary password with the patient privately.");
+  } catch (error) {
+    showPageError(error.message || "Unable to reset patient password.");
+  }
+}
+
 async function deletePatient(patientId) {
   const patient = state.patients.find((item) => item.id === patientId);
   if (!patient || !window.confirm(
@@ -719,6 +745,11 @@ $("#appointmentsTable").addEventListener("click", (event) => {
   if (button) updateAppointment(button.dataset.id, button.dataset.appointmentAction);
 });
 $("#patientsTable").addEventListener("click", (event) => {
+  const resetButton = event.target.closest("[data-patient-reset]");
+  if (resetButton) {
+    resetPatientPassword(resetButton.dataset.patientReset);
+    return;
+  }
   const deleteButton = event.target.closest("[data-patient-delete]");
   if (deleteButton) {
     deletePatient(deleteButton.dataset.patientDelete);
