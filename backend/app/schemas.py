@@ -12,6 +12,7 @@ from pydantic import (
     StringConstraints,
     field_validator,
 )
+from .security import password_strength_error
 
 
 def to_camel(value: str) -> str:
@@ -62,15 +63,15 @@ class RegisterRequest(ApiModel):
     name: PersonName
     email: Email
     username: Username
-    password: str = Field(min_length=6, max_length=72)
+    password: str = Field(min_length=12, max_length=72)
     phone: Phone = ""
 
     @field_validator("password")
     @classmethod
     def _fits_bcrypt(cls, value: str) -> str:
-        # bcrypt only uses the first 72 bytes; reject instead of silently truncating.
-        if len(value.encode("utf-8")) > 72:
-            raise ValueError("Password must be at most 72 bytes")
+        error = password_strength_error(value)
+        if error:
+            raise ValueError(error)
         return value
 
 class VerifyEmailRequest(ApiModel):

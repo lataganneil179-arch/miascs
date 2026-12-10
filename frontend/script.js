@@ -26,6 +26,7 @@ const $$ = s => [...document.querySelectorAll(s)];
 const PATIENT_TOKEN_KEY = 'miascsPatientToken';
 let authToken = sessionStorage.getItem(PATIENT_TOKEN_KEY);
 let currentPatient = null;
+let pendingVerificationEmail = '';
 
 // 2. ICONS
 const IC = {
@@ -68,9 +69,9 @@ const toast = message => {
 };
 
 // 4. SCREEN NAVIGATION
-const S = ['login', 'register', 'home', 'appointments', 'records', 'notifications',
+const S = ['login', 'register', 'verify-email', 'home', 'appointments', 'records', 'notifications',
     'certificates', 'profile', 'personal', 'security'];
-const PUBLIC = ['login', 'register'];
+const PUBLIC = ['login', 'register', 'verify-email'];
 // Which nav item stays highlighted for sub-screens
 const PARENT = { personal: 'profile', security: 'profile' };
 const TITLES = {
@@ -1059,6 +1060,33 @@ $('#show').onclick = () => {
 };
 
 // 17. PATIENT REGISTRATION
+function passwordStrength(password) {
+    if (!password) return { level: 0, label: 'Use 12+ characters with uppercase, lowercase, number, and symbol.' };
+
+    let score = 0;
+    if (password.length >= 12) score++;
+    if (/[a-z]/.test(password)) score++;
+    if (/[A-Z]/.test(password)) score++;
+    if (/[0-9]/.test(password)) score++;
+    if (/[^A-Za-z0-9]/.test(password)) score++;
+
+    const level = score <= 2 ? 1 : score === 3 ? 2 : score === 4 ? 3 : 4;
+    const labels = {
+        1: 'Weak password',
+        2: 'Fair password',
+        3: 'Good password',
+        4: 'Strong password'
+    };
+    return { level, label: labels[level] };
+}
+
+$('#regPassword').addEventListener('input', () => {
+    const result = passwordStrength($('#regPassword').value);
+    $('.password-meter-bars').dataset.level = String(result.level);
+    $('#passwordStrength').dataset.level = String(result.level);
+    $('#passwordStrength').textContent = result.label;
+});
+
 $('#registerForm').addEventListener('submit', async e => {
 
     e.preventDefault();
@@ -1082,6 +1110,15 @@ $('#registerForm').addEventListener('submit', async e => {
     }
 
     $('#regConfirm').setCustomValidity('');
+    const strength = passwordStrength(password);
+    if (strength.level < 4) {
+        $('#regPassword').setCustomValidity(
+            'Use a strong password: at least 12 characters with uppercase, lowercase, number, and symbol.'
+        );
+        $('#regPassword').reportValidity();
+        return;
+    }
+    $('#regPassword').setCustomValidity('');
 
     const patientData = {
         name: $('#regName').value.trim(),
@@ -1107,15 +1144,14 @@ $('#registerForm').addEventListener('submit', async e => {
             body: JSON.stringify(patientData)
         });
 
-        await readApiResponse(response, 'Registration failed.');
+        const result = await readApiResponse(response, 'Registration failed.');
 
-        toast('Account created successfully!');
-        $('#u').value = patientData.username;
+        pendingVerificationEmail = String(result.email || patientData.email).trim().toLowerCase();
+        $('#verifyEmailText').textContent = pendingVerificationEmail;
+        $('#verifyCode').value = '';
+        toast('Verification code sent to your email.');
         form.reset();
-
-        setTimeout(() => {
-            go('login');
-        }, 1200);
+        go('verify-email');
 
     } catch (error) {
 
@@ -1126,6 +1162,72 @@ $('#registerForm').addEventListener('submit', async e => {
 
         submitButton.disabled = false;
         submitButton.textContent = 'Create Patient Account';
+    }
+});
+
+$('#verifyEmailForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!pendingVerificationEmail) {
+        toast('Please register with a valid email address first.');
+        go('register');
+        return;
+    }
+
+    const code = $('#verifyCode').value.trim();
+    if (!/^\d{6}$/.test(code)) {
+        toast('Enter the 6-digit verification code.');
+        return;
+    }
+
+    const button = $('#verifyEmailButton');
+    button.disabled = true;
+    button.textContent = 'Verifying...';
+    try {
+        const response = await fetch(`${API_URL}/api/auth/verify-email`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify({ email: pendingVerificationEmail, code })
+        });
+        await readApiResponse(response, 'Unable to verify email.');
+        toast('Email verified! You can now log in.');
+        $('#u').value = pendingVerificationEmail;
+        pendingVerificationEmail = '';
+        go('login');
+    } catch (error) {
+        toast(networkMessage(error, 'Unable to verify email.'));
+    } finally {
+        button.disabled = false;
+        button.textContent = 'Verify Email';
+    }
+});
+
+$('#resendVerification').addEventListener('click', async () => {
+    if (!pendingVerificationEmail) {
+        toast('Please register with a valid email address first.');
+        go('register');
+        return;
+    }
+
+    const button = $('#resendVerification');
+    button.disabled = true;
+    try {
+        const response = await fetch(`${API_URL}/api/auth/resend-code`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify({ email: pendingVerificationEmail })
+        });
+        await readApiResponse(response, 'Unable to resend verification code.');
+        toast('A new verification code was sent.');
+    } catch (error) {
+        toast(networkMessage(error, 'Unable to resend verification code.'));
+    } finally {
+        button.disabled = false;
     }
 });
 

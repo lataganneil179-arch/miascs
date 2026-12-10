@@ -16,7 +16,7 @@ from ..schemas import (
     PatientOut,
     ProfileUpdate,
 )
-from ..security import hash_password, verify_password
+from ..security import hash_password, password_strength_error, verify_password
 from ..serializers import patient_out, to_iso
 
 router = APIRouter(prefix="/api", tags=["patients"])
@@ -52,14 +52,14 @@ _password_throttle = LoginThrottle(window_seconds=_settings.login_window_seconds
 
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=72)
-    new_password: str = Field(min_length=8, max_length=72)
+    new_password: str = Field(min_length=12, max_length=72)
 
     @field_validator("new_password")
     @classmethod
     def _fits_bcrypt(cls, value: str) -> str:
-        # Same rule as registration: bcrypt only uses the first 72 bytes.
-        if len(value.encode("utf-8")) > 72:
-            raise ValueError("Password must be at most 72 bytes")
+        error = password_strength_error(value)
+        if error:
+            raise ValueError(error)
         return value
 
 

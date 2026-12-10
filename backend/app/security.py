@@ -11,6 +11,22 @@ from .config import get_settings
 ALGORITHM = "HS256"
 
 
+def password_strength_error(password: str) -> str | None:
+    if len(password) < 12:
+        return "Password must be at least 12 characters"
+    if not any(character.islower() for character in password):
+        return "Password must include a lowercase letter"
+    if not any(character.isupper() for character in password):
+        return "Password must include an uppercase letter"
+    if not any(character.isdigit() for character in password):
+        return "Password must include a number"
+    if not any(not character.isalnum() for character in password):
+        return "Password must include a symbol"
+    if len(password.encode("utf-8")) > 72:
+        return "Password must be at most 72 bytes"
+    return None
+
+
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 

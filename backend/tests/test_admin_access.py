@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -17,6 +18,7 @@ from app.routers.admin import (
 )
 from app.routers.appointments import _slot_taken, create_appointment
 from app.routers.patients import create_certificate_request
+from app.routers.auth import verify_email
 from app.schemas import (
     AdminAppointmentOut,
     AdminAppointmentStatusUpdate,
@@ -25,8 +27,10 @@ from app.schemas import (
     AdminLoginRequest,
     AppointmentCreate,
     CertificateRequestCreate,
+    VerifyEmailRequest,
 )
-from app.security import hash_password
+from app.security import hash_password, password_strength_error
+from app.emailer import hash_code
 
 
 class FakeSnapshot:
@@ -80,6 +84,31 @@ class AdminAccessTests(unittest.TestCase):
             patch("app.accounts.query_equals", return_value=FakeCountQuery(1)),
         ):
             self.assertEqual(count_patient_accounts(), 13)
+
+    def test_password_strength_requires_secure_password(self) -> None:
+        self.assertIsNotNone(password_strength_error("password123"))
+        self.assertIsNotNone(password_strength_error("Password123"))
+        self.assertIsNone(password_strength_error("StrongP@ssword123"))
+
+    def test_email_verification_code_marks_patient_verified(self) -> None:
+        snapshot = Mock()
+        snapshot.to_dict.return_value = {
+            "verify_hash": hash_code("123456"),
+            "verify_attempts": 0,
+            "verify_expires": datetime.now(timezone.utc) + timedelta(minutes=10),
+        }
+        snapshot.reference = Mock()
+
+        with patch("app.routers.auth.find_patient", return_value=snapshot):
+            result = verify_email(
+                VerifyEmailRequest(email="patient.test@example.com", code="123456")
+            )
+
+        snapshot.reference.update.assert_called_once()
+        updates = snapshot.reference.update.call_args.args[0]
+        self.assertTrue(updates["email_verified"])
+        self.assertIsNone(updates["verify_hash"])
+        self.assertEqual(result, {"ok": True})
 
     def test_certificate_request_uses_authenticated_patient_id(self) -> None:
         reference = Mock(id="certificate-123")
