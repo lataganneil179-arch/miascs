@@ -1,13 +1,15 @@
-
 import hashlib
+import json
 import os
 import secrets
-import smtplib
-from email.message import EmailMessage
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+RESEND_EMAILS_URL = "https://api.resend.com/emails"
 
 
 def make_code() -> str:
@@ -19,24 +21,41 @@ def hash_code(code: str) -> str:
 
 
 def _send_email(to: str, subject: str, content: str) -> None:
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = os.environ["SMTP_USER"]
-    msg["To"] = to
-
-    msg.set_content(content)
-
-    with smtplib.SMTP(
-        os.environ["SMTP_HOST"],
-        int(os.environ["SMTP_PORT"]),
-        timeout=10,
-    ) as server:
-        server.starttls()
-        server.login(
-            os.environ["SMTP_USER"],
-            os.environ["SMTP_PASSWORD"]
+    api_key = os.getenv("RESEND_API_KEY")
+    from_email = os.getenv("RESEND_FROM_EMAIL")
+    if not api_key or not from_email:
+        raise RuntimeError(
+            "RESEND_API_KEY and RESEND_FROM_EMAIL must be configured to send email"
         )
-        server.send_message(msg)
+
+    payload = json.dumps(
+        {
+            "from": from_email,
+            "to": [to],
+            "subject": subject,
+            "text": content,
+        }
+    ).encode("utf-8")
+    request = Request(
+        RESEND_EMAILS_URL,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urlopen(request, timeout=10):
+            return
+    except HTTPError as error:
+        raise RuntimeError(
+            f"Resend rejected the email request with HTTP {error.code}"
+        ) from error
+    except URLError as error:
+        raise RuntimeError("Unable to connect to the Resend email API") from error
 
 
 def send_code(to: str, code: str) -> None:

@@ -280,7 +280,8 @@ function renderAppointments() {
 function renderPatients() {
   const query = $("#patientSearch").value.trim().toLowerCase();
   const items = state.patients.filter((patient) =>
-    [patient.name, patient.email, patient.phone, patient.patientCode]
+    [patient.name, patient.email, patient.phone, patient.patientCode,
+      patient.emailVerified ? "verified" : "unverified"]
       .some((value) => String(value || "").toLowerCase().includes(query))
   );
   $("#patientsTable").innerHTML = items.length
@@ -289,6 +290,7 @@ function renderPatients() {
         <td><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(patient.username)}</small></td>
         <td>${escapeHtml(patient.patientCode || "—")}</td>
         <td>${escapeHtml(patient.email)}<small>${escapeHtml(patient.phone)}</small></td>
+        <td>${badge(patient.emailVerified ? "verified" : "unverified")}</td>
         <td>${escapeHtml(formatDate(patient.createdAt))}</td>
         <td>${badge(patient.isActive ? "active" : "inactive")}</td>
         <td>
@@ -296,7 +298,7 @@ function renderPatients() {
           <button class="row-action danger" type="button" data-patient-delete="${escapeHtml(patient.id)}">Delete account</button>
         </td>
       </tr>`).join("")
-    : setEmptyRow(6, query ? "No matching patients." : "No patient accounts found.");
+    : setEmptyRow(7, query ? "No matching patients." : "No patient accounts found.");
 }
 
 function renderDoctors() {

@@ -94,7 +94,7 @@ def make_request() -> Request:
 
 
 class AdminAccessTests(unittest.TestCase):
-    def test_admin_patient_list_excludes_unverified_emails(self) -> None:
+    def test_admin_patient_list_includes_verification_status(self) -> None:
         snapshots = [
             SimpleNamespace(
                 id="unverified",
@@ -129,7 +129,14 @@ class AdminAccessTests(unittest.TestCase):
         with patch("app.routers.admin.db", return_value=client):
             patients = list_patients()
 
-        self.assertEqual({patient.id for patient in patients}, {"verified", "legacy"})
+        self.assertEqual(
+            {patient.id for patient in patients},
+            {"unverified", "verified", "legacy"},
+        )
+        patients_by_id = {patient.id: patient for patient in patients}
+        self.assertFalse(patients_by_id["unverified"].email_verified)
+        self.assertTrue(patients_by_id["verified"].email_verified)
+        self.assertTrue(patients_by_id["legacy"].email_verified)
 
     def test_patient_count_excludes_admin_records(self) -> None:
         with (

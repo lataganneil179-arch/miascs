@@ -181,6 +181,7 @@ class AdminPatientOut(ApiModel):
     name: str = ""
     username: str = ""
     email: str = ""
+    email_verified: bool = True
     phone: str = ""
     is_active: bool = True
     created_at: str = ""

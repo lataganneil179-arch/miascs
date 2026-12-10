@@ -234,6 +234,8 @@ td small { display: block; margin-top: 3px; color: #809592; font-size: 9px; }
 .badge { display: inline-flex; align-items: center; padding: 4px 8px; border-radius: 20px; background: #e8f4f1; color: #24766d; font-size: 9px; font-weight: 800; text-transform: capitalize; white-space: nowrap; }
 .badge.pending, .badge.confirmed { background: #fff2d8; color: #a87516; }
 .badge.approved, .badge.completed, .badge.active { background: #e5f5e9; color: #23804d; }
+.badge.verified { background: #e5f5e9; color: #23804d; }
+.badge.unverified { background: #fff2d8; color: #a87516; }
 .badge.rejected, .badge.cancelled, .badge.inactive { background: #fce9e8; color: #aa4845; }
 .announcement-list { display: grid; gap: 10px; }
 .announcement-item { padding: 12px; border: 1px solid #edf2f1; border-radius: 10px; background: #fcfefe; }
