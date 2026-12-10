@@ -377,7 +377,8 @@ def list_appointments(_: CurrentUser = Depends(get_admin_user)) -> list[AdminApp
                 admin_message=data.get("admin_message"),
             )
         )
-    items.sort(key=lambda appointment: (appointment.date, appointment.time))
+    now = clinic_now()
+    items.sort(key=lambda appointment: _appointment_sort_key(appointment, now))
     return items
 
 
@@ -500,6 +501,17 @@ def _queue_out(doc_id: str, data: dict[str, Any]) -> AdminQueueOut:
         avg_service_minutes=int(data.get("avg_service_minutes", 7)),
         is_live=bool(data.get("is_live", True)),
     )
+
+
+def _appointment_sort_key(
+    appointment: AdminAppointmentOut, now: datetime
+) -> tuple[int, float]:
+    try:
+        scheduled = slot_start(appointment.date[:10], appointment.time)
+    except (TypeError, ValueError):
+        return (2, 0)
+    timestamp = scheduled.timestamp()
+    return (0, timestamp) if scheduled >= now else (1, -timestamp)
 
 
 @router.get("/queues", response_model=list[AdminQueueOut])

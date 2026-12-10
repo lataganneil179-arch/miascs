@@ -11,6 +11,7 @@ from app.deps import CurrentUser, get_admin_user, get_current_user
 from app.main import app
 from app.routers.admin import (
     admin_login,
+    _appointment_sort_key,
     create_doctor,
     delete_appointment,
     delete_announcement,
@@ -433,6 +434,27 @@ class AdminAccessTests(unittest.TestCase):
         )
         self.assertEqual(appointment.date, "2030-01-01")
         self.assertEqual(appointment.time, "10:00")
+
+    def test_admin_appointment_sort_places_upcoming_visits_first(self) -> None:
+        now = datetime(2030, 1, 2, 12, 0, tzinfo=timezone(timedelta(hours=8)))
+        visits = [
+            SimpleNamespace(date="2030-01-01T00:00:00+00:00", time="09:00"),
+            SimpleNamespace(date="2030-01-03T00:00:00+00:00", time="09:00"),
+            SimpleNamespace(date="2030-01-02T00:00:00+00:00", time="14:00"),
+            SimpleNamespace(date="2030-01-02T00:00:00+00:00", time="11:00"),
+        ]
+
+        ordered = sorted(visits, key=lambda visit: _appointment_sort_key(visit, now))
+
+        self.assertEqual(
+            [(visit.date[:10], visit.time) for visit in ordered],
+            [
+                ("2030-01-02", "14:00"),
+                ("2030-01-03", "09:00"),
+                ("2030-01-02", "11:00"),
+                ("2030-01-01", "09:00"),
+            ],
+        )
 
     def test_admin_can_save_message_for_appointment(self) -> None:
         reference = Mock()

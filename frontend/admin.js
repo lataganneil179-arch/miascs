@@ -448,6 +448,13 @@ async function updateAppointment(appointmentId, newStatus) {
     toast(message[newStatus] || "Appointment updated.");
     await refreshAll();
   } catch (error) {
+    if (
+      newStatus === "completed"
+      && error.message === "An appointment can only be completed after its booked date and time"
+    ) {
+      toast("Hindi pa puwedeng i-complete. Hindi pa lumilipas ang schedule ng appointment.");
+      return;
+    }
     showPageError(error.message || "Unable to update appointment.");
   }
 }

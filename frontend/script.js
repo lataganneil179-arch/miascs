@@ -1082,10 +1082,16 @@ function passwordStrength(password) {
 }
 
 $('#regPassword').addEventListener('input', () => {
+    $('#regPassword').setCustomValidity('');
+    $('#regConfirm').setCustomValidity('');
     const result = passwordStrength($('#regPassword').value);
     $('.password-meter-bars').dataset.level = String(result.level);
     $('#passwordStrength').dataset.level = String(result.level);
     $('#passwordStrength').textContent = result.label;
+});
+
+$('#regConfirm').addEventListener('input', () => {
+    $('#regConfirm').setCustomValidity('');
 });
 
 $('#registerForm').addEventListener('submit', async e => {
@@ -1102,6 +1108,8 @@ $('#registerForm').addEventListener('submit', async e => {
     const password = $('#regPassword').value;
     const confirm = $('#regConfirm').value;
 
+    $('#regPassword').setCustomValidity('');
+    $('#regConfirm').setCustomValidity('');
     if (!form.reportValidity()) return;
 
     if (password !== confirm) {
