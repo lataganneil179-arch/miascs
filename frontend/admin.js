@@ -251,6 +251,9 @@ function renderAppointments() {
             <button class="row-action danger" type="button" data-appointment-action="cancelled" data-id="${escapeHtml(item.id)}">Cancel</button>`
             : ""}
           <button class="row-action" type="button" data-appointment-message="${escapeHtml(item.id)}">${item.adminMessage ? "Edit message" : "Add message"}</button>
+          ${item.status === "completed" || item.status === "cancelled" ? `
+          <button class="row-action danger" type="button" data-appointment-delete="${escapeHtml(item.id)}">Delete</button>`
+            : ""}
         </td>
       </tr>`).join("")
     : setEmptyRow(6, query ? "No matching appointments." : "No appointments found.");
@@ -455,6 +458,22 @@ async function messageAppointment(appointmentId) {
   }
 }
 
+async function deleteAppointment(appointmentId) {
+  const appointment = state.appointments.find((item) => item.id === appointmentId);
+  if (!appointment || !window.confirm(
+    `Permanently delete this appointment for ${appointment.patientName}?`
+  )) return;
+  try {
+    await api(`/api/admin/appointments/${encodeURIComponent(appointmentId)}`, {
+      method: "DELETE",
+    });
+    await refreshAll();
+    toast("Appointment deleted.");
+  } catch (error) {
+    showPageError(error.message || "Unable to delete appointment.");
+  }
+}
+
 async function removeDoctor(doctorId) {
   const doctor = state.doctors.find((item) => item.id === doctorId);
   if (!doctor || !window.confirm(
@@ -592,6 +611,11 @@ $("#appointmentsTable").addEventListener("click", (event) => {
   const messageButton = event.target.closest("[data-appointment-message]");
   if (messageButton) {
     messageAppointment(messageButton.dataset.appointmentMessage);
+    return;
+  }
+  const deleteButton = event.target.closest("[data-appointment-delete]");
+  if (deleteButton) {
+    deleteAppointment(deleteButton.dataset.appointmentDelete);
     return;
   }
   const button = event.target.closest("[data-appointment-action]");

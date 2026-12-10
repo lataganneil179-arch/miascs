@@ -298,3 +298,9 @@ class NurseOut(ApiModel):
     shift: str
     hours: str
     photo_url: str | None = None
+
+class AdminAppointmentArchive(BaseModel):
+    archived: bool = True
+
+class AppointmentArchive(BaseModel):
+    archived: bool = True

@@ -15,7 +15,7 @@ from google.cloud import firestore
 
 from ..deps import CurrentUser, ensure_owner, get_current_user
 from ..firebase import db, query_equals
-from ..schemas import AppointmentCreate, AppointmentOut, AppointmentUpdate
+from ..schemas import AppointmentArchive, AppointmentCreate, AppointmentOut, AppointmentUpdate
 from ..serializers import (
     appointment_out,
     clinic_date,
@@ -186,3 +186,47 @@ def cancel_appointment(
 
     reference.update({"status": "cancelled", "cancelled_at": datetime.now(timezone.utc)})
     return appointment_out(appointment_id, {**data, "status": "cancelled"})
+
+@router.patch("/{appointment_id}/archive", response_model=AppointmentOut)
+def archive_appointment(
+    appointment_id: str,
+    payload: AppointmentArchive,
+    user: CurrentUser = Depends(get_current_user),
+) -> AppointmentOut:
+    reference = db().collection(COLLECTION).document(appointment_id)
+    snapshot = reference.get()
+    if not snapshot.exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+
+    data = snapshot.to_dict() or {}
+    ensure_owner(user, data.get("patient_id", ""))
+
+    if payload.archived and data.get("status") in ("pending", "confirmed"):
+        raise _bad_request("Cancel or complete the appointment before archiving")
+
+    changes = {
+        "archived": payload.archived,
+        "archived_at": datetime.now(timezone.utc) if payload.archived else None,
+    }
+    reference.update(changes)
+    return appointment_out(appointment_id, {**data, **changes})
+
+
+@router.delete("/{appointment_id}")
+def delete_appointment(
+    appointment_id: str,
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, bool]:
+    reference = db().collection(COLLECTION).document(appointment_id)
+    snapshot = reference.get()
+    if not snapshot.exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+
+    data = snapshot.to_dict() or {}
+    ensure_owner(user, data.get("patient_id", ""))
+
+    if data.get("status") in ("pending", "confirmed"):
+        raise _bad_request("Cancel or complete the appointment before deleting")
+
+    reference.delete()
+    return {"deleted": True}

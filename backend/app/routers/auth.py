@@ -45,20 +45,27 @@ def _database_unavailable() -> HTTPException:
 
 def _issue_code(snapshot, email: str) -> None:
     code = make_code()
+
     snapshot.reference.update({
         "email_verified": False,
         "verify_hash": hash_code(code),
         "verify_expires": datetime.now(timezone.utc) + timedelta(minutes=10),
         "verify_attempts": 0,
     })
+
     try:
         send_code(email, code)
+
     except Exception as error:
+        print(
+            f"EMAIL SENDING ERROR: "
+            f"{type(error).__name__}: {error}"
+        )
+
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Account created, but we couldn't send the verification email. Use 'Resend code'.",
         ) from error
-
 
 @router.post("/login", response_model=LoginResponse)
 def login(payload: LoginRequest, request: Request) -> LoginResponse:

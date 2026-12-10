@@ -1,5 +1,6 @@
 """Administrator authentication and staff dashboard APIs."""
 
+from google.cloud.firestore_v1.base_query import FieldFilter
 from datetime import datetime, timezone
 import hashlib
 from typing import Any
@@ -17,6 +18,7 @@ from ..queueing import department_queue_key, issue_ticket
 from ..ratelimit import LoginThrottle
 from ..schemas import (
     AdminAnnouncementCreate,
+    AdminAppointmentArchive,
     AdminAppointmentOut,
     AdminAppointmentMessageOut,
     AdminAppointmentMessageUpdate,
@@ -113,7 +115,7 @@ def dashboard(_: CurrentUser = Depends(get_admin_user)) -> AdminDashboardOut:
     )
     pending_certificates = (
         client.collection("certificate_requests")
-        .where("status", "==", "pending")
+        .where(filter=FieldFilter("status", "==", "pending"))
         .count()
         .get()[0][0]
         .value
@@ -278,6 +280,48 @@ def create_doctor(
         department_id=department_id,
     )
 
+@router.patch("/appointments/{appointment_id}/archive")
+def set_appointment_archived(
+    appointment_id: str,
+    payload: AdminAppointmentArchive,
+    admin: CurrentUser = Depends(get_admin_user),
+):
+    reference = db().collection("appointments").document(appointment_id)
+    snapshot = reference.get()
+    if not snapshot.exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+    if payload.archived and (snapshot.to_dict() or {}).get("status") in ("pending", "confirmed"):
+        raise HTTPException(status_code=400, detail="Complete or cancel the appointment first")
+    reference.update({
+        "archived": payload.archived,
+        "archived_at": datetime.now(timezone.utc) if payload.archived else None,
+        "updated_at": datetime.now(timezone.utc),
+    })
+    return {"id": appointment_id, "archived": payload.archived}
+
+
+@router.delete("/appointments/{appointment_id}")
+def delete_appointment(appointment_id: str, admin: CurrentUser = Depends(get_admin_user)):
+    reference = db().collection("appointments").document(appointment_id)
+    snapshot = reference.get()
+    if not snapshot.exists:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+    if (snapshot.to_dict() or {}).get("status") in ("pending", "confirmed"):
+        raise HTTPException(status_code=400, detail="Cancel or complete the appointment first")
+    reference.delete()
+    return {"id": appointment_id, "deleted": True}
+
+
+# History per patient ACCOUNT
+@router.get("/patients/{patient_id}/appointments")
+def patient_appointment_history(
+    patient_id: str,
+    archived: bool = False,
+    admin: CurrentUser = Depends(get_admin_user),
+):
+    docs = db().collection("appointments").where(filter=FieldFilter("patient_id", "==", patient_id)).stream()
+    items = [{"id": d.id, **d.to_dict()} for d in docs]
+    return [a for a in items if bool(a.get("archived", False)) == archived]
 
 @router.delete("/doctors/{doctor_id}")
 def delete_doctor(

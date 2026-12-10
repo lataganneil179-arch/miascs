@@ -11,12 +11,14 @@ from app.main import app
 from app.routers.admin import (
     admin_login,
     create_doctor,
+    delete_appointment,
     delete_doctor,
     update_appointment_message,
 )
 from app.routers.appointments import _slot_taken, create_appointment
 from app.routers.patients import create_certificate_request
 from app.schemas import (
+    AdminAppointmentOut,
     AdminAppointmentStatusUpdate,
     AdminAppointmentMessageUpdate,
     AdminDoctorCreate,
@@ -264,11 +266,62 @@ class AdminAccessTests(unittest.TestCase):
         reference.delete.assert_called_once()
         self.assertEqual(result, {"deleted": True})
 
+    def test_admin_can_delete_completed_appointment(self) -> None:
+        snapshot = Mock()
+        snapshot.exists = True
+        snapshot.to_dict.return_value = {"status": "completed"}
+        reference = Mock()
+        reference.get.return_value = snapshot
+        client = Mock()
+        client.collection.return_value.document.return_value = reference
+
+        with patch("app.routers.admin.db", return_value=client):
+            result = delete_appointment(
+                "appointment-123",
+                CurrentUser(id="admin-id", role="administrator"),
+            )
+
+        reference.delete.assert_called_once()
+        self.assertEqual(result, {"id": "appointment-123", "deleted": True})
+
+    def test_admin_cannot_delete_pending_appointment(self) -> None:
+        snapshot = Mock()
+        snapshot.exists = True
+        snapshot.to_dict.return_value = {"status": "pending"}
+        reference = Mock()
+        reference.get.return_value = snapshot
+        client = Mock()
+        client.collection.return_value.document.return_value = reference
+
+        with patch("app.routers.admin.db", return_value=client):
+            with self.assertRaises(HTTPException) as raised:
+                delete_appointment(
+                    "appointment-123",
+                    CurrentUser(id="admin-id", role="administrator"),
+                )
+
+        reference.delete.assert_not_called()
+        self.assertEqual(raised.exception.status_code, 400)
+
     def test_admin_can_confirm_booking_status(self) -> None:
         self.assertEqual(
             AdminAppointmentStatusUpdate(status="confirmed").status,
             "confirmed",
         )
+
+    def test_admin_appointment_output_has_schedule_fields(self) -> None:
+        appointment = AdminAppointmentOut(
+            id="appointment-123",
+            patient_id="patient-123",
+            patient_name="Test Patient",
+            doctor_name="Dr. Test",
+            department="General Medicine",
+            date="2030-01-01",
+            time="10:00",
+            status="confirmed",
+        )
+        self.assertEqual(appointment.date, "2030-01-01")
+        self.assertEqual(appointment.time, "10:00")
 
     def test_admin_can_save_message_for_appointment(self) -> None:
         reference = Mock()

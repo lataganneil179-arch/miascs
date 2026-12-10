@@ -1206,6 +1206,24 @@ function renderPatientProfile(patient, fallbackUsername = '') {
     });
 }
 
+async function setArchived(id, archived) {
+  await fetch(`${API_URL}/api/appointments/${id}/archive`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+    body: JSON.stringify({ archived }),
+  });
+  await refreshPortalData();
+}
+
+async function deleteAppointment(id) {
+  if (!confirm('Permanently delete this appointment? This cannot be undone.')) return;
+  await fetch(`${API_URL}/api/appointments/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  await refreshPortalData();
+}
+
 async function restorePatientSession() {
     if (!authToken) return;
 
