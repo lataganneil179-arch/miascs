@@ -51,8 +51,18 @@ def _send_email(to: str, subject: str, content: str) -> None:
         with urlopen(request, timeout=10):
             return
     except HTTPError as error:
+        try:
+            response_body = json.loads(error.read().decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            response_body = {}
+        detail = response_body.get("message") if isinstance(response_body, dict) else None
+        error_name = response_body.get("name") if isinstance(response_body, dict) else None
+        reason = ": ".join(
+            value for value in (error_name, detail) if isinstance(value, str) and value
+        )
         raise RuntimeError(
             f"Resend rejected the email request with HTTP {error.code}"
+            + (f" ({reason})" if reason else "")
         ) from error
     except URLError as error:
         raise RuntimeError("Unable to connect to the Resend email API") from error

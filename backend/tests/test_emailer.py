@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from io import BytesIO
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 
@@ -56,10 +57,14 @@ class EmailerTests(unittest.TestCase):
             403,
             "Forbidden",
             {},
-            None,
+            BytesIO(
+                b'{"name":"validation_error","message":"The sender domain is not verified."}'
+            ),
         )
 
-        with self.assertRaisesRegex(RuntimeError, "HTTP 403") as raised:
+        with self.assertRaisesRegex(
+            RuntimeError, "HTTP 403 \\(validation_error: The sender domain is not verified\\.\\)"
+        ) as raised:
             send_code("patient@example.com", "123456")
 
         self.assertNotIn("re_test_key", str(raised.exception))
