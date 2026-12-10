@@ -14,7 +14,7 @@ from ..accounts import count_patient_accounts, find_patient
 from ..config import get_settings
 from ..deps import CurrentUser, get_admin_user
 from ..firebase import db, query_equals
-from ..queueing import department_queue_key, issue_ticket
+from ..queueing import department_queue_key, issue_ticket, sync_queue_day
 from ..ratelimit import LoginThrottle
 from ..schemas import (
     AdminAnnouncementCreate,
@@ -507,10 +507,11 @@ def list_queues(_: CurrentUser = Depends(get_admin_user)) -> list[AdminQueueOut]
     snapshots = db().collection("queues").limit(MAX_ADMIN_ROWS).stream(
         retry=None, timeout=8
     )
-    queues = [
-        _queue_out(snapshot.id, snapshot.to_dict() or {})
-        for snapshot in snapshots
-    ]
+    today = clinic_today()
+    queues = []
+    for snapshot in snapshots:
+        data = sync_queue_day(snapshot.id, today)
+        queues.append(_queue_out(snapshot.id, data))
     queues.sort(key=lambda queue: queue.department.lower())
     return queues
 
@@ -521,6 +522,11 @@ def _advance_queue(transaction: Any, reference: Any) -> dict[str, Any]:
     if not snapshot.exists:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Queue not found")
     data = snapshot.to_dict() or {}
+    if data.get("queue_date") != clinic_today():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Queue was refreshed for a new day. Refresh and try again.",
+        )
     now_serving = int(data.get("now_serving", 0))
     last_issued = int(data.get("last_issued", 0))
     if now_serving >= last_issued:
@@ -547,6 +553,7 @@ def _advance_queue(transaction: Any, reference: Any) -> dict[str, Any]:
 def call_next_patient(
     queue_id: str, _: CurrentUser = Depends(get_admin_user)
 ) -> AdminQueueOut:
+    sync_queue_day(queue_id)
     reference = db().collection("queues").document(queue_id)
     updated = _advance_queue(db().transaction(), reference)
     return _queue_out(queue_id, updated)

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from ..deps import CurrentUser, get_current_user
 from ..firebase import db, query_equals
+from ..queueing import sync_queue_day
 from ..schemas import AnnouncementOut, DepartmentOut, DoctorOut, NurseOut, QueueOut
 from ..serializers import clinic_today, to_iso
 
@@ -41,7 +42,10 @@ def read_queue(
     department: str | None = Query(default=None),
     user: CurrentUser = Depends(get_current_user),
 ) -> QueueOut:
-    queues = _documents("queues")
+    queues = [
+        {"id": item["id"], **sync_queue_day(item["id"])}
+        for item in _documents("queues")
+    ]
     if not queues:
         return QueueOut(
             department=department or "General Medicine",

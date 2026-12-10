@@ -22,6 +22,7 @@ from app.routers.admin import (
 from app.routers.appointments import _slot_taken, create_appointment
 from app.routers.patients import create_certificate_request
 from app.routers.auth import verify_email
+from app.queueing import _rollover_updates, issue_ticket
 from app.schemas import (
     AdminAppointmentOut,
     AdminAppointmentStatusUpdate,
@@ -371,6 +372,53 @@ class AdminAccessTests(unittest.TestCase):
             AdminAppointmentStatusUpdate(status="confirmed").status,
             "confirmed",
         )
+
+    def test_today_queue_ticket_rolls_over_stale_counters(self) -> None:
+        today = "2030-01-02"
+        transaction = Mock()
+        counter_reference = Mock()
+        counter_snapshot = Mock(exists=False)
+        counter_reference.get.return_value = counter_snapshot
+        queue_reference = Mock()
+        queue_snapshot = Mock(exists=True)
+        queue_snapshot.to_dict.return_value = {
+            "queue_date": "2030-01-01",
+            "now_serving": 8,
+            "last_issued": 14,
+        }
+        queue_reference.get.return_value = queue_snapshot
+        client = Mock()
+        client.collection.side_effect = lambda name: {
+            "queue_counters": Mock(document=Mock(return_value=counter_reference)),
+            "queues": Mock(document=Mock(return_value=queue_reference)),
+        }[name]
+
+        with (
+            patch("app.queueing.db", return_value=client),
+            patch("app.queueing.clinic_today", return_value=today),
+        ):
+            number = issue_ticket(transaction, today, "dept-123", "dept-123")
+
+        self.assertEqual(number, 1)
+        queue_updates = transaction.update.call_args.args[1]
+        self.assertEqual(queue_updates["queue_date"], today)
+        self.assertEqual(queue_updates["now_serving"], 0)
+        self.assertEqual(queue_updates["last_issued"], 1)
+
+    def test_queue_rollover_resets_previous_day_progress(self) -> None:
+        updates = _rollover_updates(
+            {
+                "queue_date": "2030-01-01",
+                "now_serving": 8,
+                "last_issued": 14,
+            },
+            "2030-01-02",
+            3,
+        )
+
+        self.assertEqual(updates["queue_date"], "2030-01-02")
+        self.assertEqual(updates["now_serving"], 0)
+        self.assertEqual(updates["last_issued"], 3)
 
     def test_admin_appointment_output_has_schedule_fields(self) -> None:
         appointment = AdminAppointmentOut(
